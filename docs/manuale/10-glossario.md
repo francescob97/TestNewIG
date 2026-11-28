@@ -23,6 +23,8 @@ bordi si scurirebbero. Le strade sono così. (12)
 **Antenato** — la tile di un livello più grossolano che contiene una tile data.
 L'antenato di livello `La` di `(L, X, Y)` è `(La, X >> d, Y >> d)` con `d = L − La`. (7)
 
+**Anticollisione** — la luce rossa che lampeggia sopra e sotto un aereo (una volta al secondo), accesa anche di giorno. Fra le luci delle entità. (21)
+
 **Assi separatori (teorema degli)** — due forme convesse non si toccano se e solo se c'è una retta su cui le loro proiezioni non si sovrappongono. Per due scatole bastano 15 rette (le 3 facce di ognuna, i 9 prodotti degli spigoli); quella con la sovrapposizione minima è la normale del contatto. (21)
 
 **Assorbimento e diffusione** — i due coefficienti, per metro e per canale di colore, con cui Single Layer Water colora l'acqua: quanta luce si perde e quanta rimbalza nell'acqua. Il mare assorbe il rosso molto più del blu: per questo l'acqua profonda è blu. (13)
@@ -367,6 +369,8 @@ sua coordinata. (7)
 
 **Linea di vista (LOS)** — due punti si vedono se il segmento fra loro non colpisce niente (il terreno, un'altra entità). `geo.Entities.LOS`. (21)
 
+**Luci di navigazione** — rossa a sinistra, verde a destra, bianca in coda (le navi: testa d'albero bianca, luci di via rossa e verde, poppa bianca): chi le vede capisce da che parte va il mezzo. (21)
+
 **PBR** (*physically based rendering*) — descrivere un materiale con grandezze fisiche: colore di base, metallo (0..1), rugosità (0..1). È il modello dei materiali di glTF e di Unreal. (21)
 
 **Per Instance Custom Data** — qualche numero per ogni istanza di un componente di istanze, letto dal materiale con il nodo PerInstanceCustomData. Per gli alberi: il verde, l'altezza, la fase del vento. (16)
@@ -461,6 +465,8 @@ quote) o un'area (i pixel). Decide se il bordo è condiviso. (3, 7)
 **Scavo** — abbassare le quote del terreno sotto l'acqua fino al fondale prima di costruirne la mesh, così l'acqua ha una profondità vera. Lo fa il terreno, con la funzione che gli consegna l'acqua (`SetHeightEditor`). (13)
 
 **Sbuffo** — una nuvoletta di fumo, fuoco o polvere: nasce da un emettitore, sale, si allarga, segue il vento e svanisce. In Unreal una sfera traslucida con i bordi sfumati (M_GeoEffect). (21)
+
+**Scia di condensazione** — il vapore dei gas di scarico di un motore a getto che gela nell'aria fredda della quota: con il criterio di Schmidt-Appleman ridotto all'osso, sotto i −40 gradi. Una riga di sbuffi che restano dove nascono. (21)
 
 **Sodio (lampada al)** — la lampada arancione dei lampioni di una volta (sodio ad alta pressione). Tre comuni su quattro sono passati ai LED, bianchi: neutri sulle strade principali, caldi nei quartieri. (19)
 
@@ -712,6 +718,7 @@ il primo comando da provare quando non si vede niente. (6)
 | `Public/Models/Thermal.h` | la termica: zone, sole, cielo, convezione, Eulero implicito, zone di serie, falsi colori (puro) |
 | `Public/Models/Collision.h`, `Public/Entities/TerrainQuery.h` | le collisioni: scatole e capsule, assi separatori, segmenti, griglia, eventi; il terreno: HAT, segmenti, normale (puri) |
 | `Public/Models/Damage.h`, `Effects.h` | il danno: salute, livelli, switch, fumo e fuoco; gli sbuffi e i detriti (puri) |
+| `Public/Models/Visibility.h` | le luci delle entità, i pixel da lontano, l'assetto da quattro punti, le scie (puro) |
 | `Private/ModelLibrary/GeoModelLibrary.cpp` | i modelli letti su un thread di lavoro, mesh, texture e materiali sul game thread |
 | `Public/Entities/SharedMemoryFormat.h` | il formato della memoria condivisa e il seqlock (puro) |
 | `Public/Sources/GeoEntitySource.h` | l'interfaccia di una sorgente, la coda MPSC |
@@ -723,7 +730,7 @@ il primo comando da provare quando non si vede niente. (6)
 
 | File | Contenuto |
 |---|---|
-| `Tools/StandaloneTests/*` | i diciotto eseguibili di test senza Unreal |
+| `Tools/StandaloneTests/*` | i diciannove eseguibili di test senza Unreal |
 | `Tools/StandaloneTests/make_blender_tank.py` | il carro della fixture `blender_tank.glb`, fatto con Blender |
 | `Tools/StandaloneTests/geomodel_info.cpp` | `geomodel_info`: cosa c'è dentro un modello (`.flt`, `.obj`, `.gltf`, `.glb`), senza Unreal |
 | `Tools/StandaloneTests/HlslShim.h` | quel tanto di HLSL che serve a compilare come C++ gli shader di nuvole, suolo, alberi, edifici e cielo |

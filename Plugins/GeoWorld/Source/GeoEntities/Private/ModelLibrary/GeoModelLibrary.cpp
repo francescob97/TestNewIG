@@ -4,6 +4,7 @@
 #include "Imagery/GeoRuntimeTexture.h"
 #include "Models/Collision.h"
 #include "Models/Damage.h"
+#include "Models/Visibility.h"
 #include "Models/ModelDescriptor.h"
 #include "Models/ModelLoader.h"
 #include "Models/SgiImage.h"
@@ -268,6 +269,14 @@ TSharedPtr<FGeoModelLibrary::FCooked, ESPMode::ThreadSafe> FGeoModelLibrary::Coo
 		for (const std::string& Warning : Damage.Warnings) { Out->Warnings.Add(TEXT("descrittore, danno: ") + FromUtf8(Warning)); }
 		Out->Damage = MakeShared<const Models::FDamageModel, ESPMode::ThreadSafe>(MoveTemp(Damage));
 	}
+	// Le luci: quelle del descrittore (se ci sono) e i punti luce del file; quelle di serie le decide l'entita' (il dominio).
+	{
+		Models::FLightModel Lights;
+		Models::ParseLightSection(Descriptor.Raw["lights"], Lights);
+		for (const std::string& Warning : Lights.Warnings) { Out->Warnings.Add(TEXT("descrittore, luci: ") + FromUtf8(Warning)); }
+		Models::AddModelLightPoints(Rig, Lights);
+		Out->Lights = MakeShared<const Models::FLightModel, ESPMode::ThreadSafe>(MoveTemp(Lights));
+	}
 
 	// Le texture: decodificate, in BGRA, con le mipmap. Quelle DENTRO il modello (glTF)
 	// hanno gia' i loro byte: si decodificano e poi si tolgono dal rig (non servono piu').
@@ -386,6 +395,7 @@ void FGeoModelLibrary::Finish(FCooked& Cooked)
 	Model.Thermal = Cooked.Thermal;
 	Model.Collision = Cooked.Collision;
 	Model.Damage = Cooked.Damage;
+	Model.Lights = Cooked.Lights;
 	if (!Cooked.Error.IsEmpty() || !Cooked.Rig.IsValid())
 	{
 		Model.State = EGeoModelState::Failed;

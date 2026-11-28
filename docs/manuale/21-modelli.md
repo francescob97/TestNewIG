@@ -8,7 +8,8 @@
 > far muovere le parti da fuori: la torretta di DIS, il rotore che gira, il
 > carrello che scende, un cavo, un missile sotto l'ala; sapere quanto è
 > calda ogni parte, per i sensori IR; accorgersi di chi tocca chi, e di
-> che cosa vede chi; e il danno, con il fumo e il fuoco.
+> che cosa vede chi; il danno, con il fumo e il fuoco; e le luci, la
+> pendenza del terreno, le onde, la polvere e le scie.
 > Il capitolo di progetto è `docs/modelli-design.md`; come provarlo è in
 > `docs/modelli-verifica.md`.
 
@@ -907,12 +908,56 @@ centinaia di gradi e resta calda per ore: è quello che una termocamera vede.
 
 ---
 
-## 21.17 Che cosa manca
+## 21.17 Luci, visibilità, assetto, effetti del moto
 
-La scaletta è nella sezione 11 di `modelli-design.md`:
+### Le luci
 
-- **M7**: luci (i punti luce di OpenFlight e di glTF), assetto su terreno e
-  onde, effetti.
+Di notte, senza luci, un aereo è invisibile. Le regole dicono quali luci ha
+ognuno: un aereo la **rossa a sinistra**, la verde a destra, la bianca in coda
+(così chi lo vede capisce da che parte va), l'**anticollisione** rossa che
+lampeggia, i flash bianchi, i fari di atterraggio; un'auto i fari e le luci
+rosse; una nave la luce di testa d'albero e quelle di via. Le accende il
+protocollo (DIS lo scrive nei bit di aspetto) o, se tace, la notte.
+
+Una luce lontana è un punto. Si disegna come una sfera luminosa con una
+**dimensione minima in pixel**: il diametro che a quella distanza fa 2,5
+pixel (`2 d tan(fov/2) × pixel / righe`). Solo i fari vicini illuminano
+davvero (luci di Unreal: costano, al più dodici).
+
+### Da lontano
+
+Lo stesso conto dice quanti pixel occupa il modello: sotto i 3 si disegna un
+puntino del colore della fazione, così un aereo a 20 km non sparisce.
+
+### L'assetto
+
+Un'auto appoggiata al terreno ne prende la quota; per prenderne anche la
+**pendenza** servono più punti: la quota del suolo sotto le quattro "ruote".
+Il piano che passa meglio per quattro punti (i **minimi quadrati**: il piano
+che rende più piccola la somma dei quadrati degli scarti) dà la quota del
+centro, il **beccheggio** (davanti più alto: muso su) e il **rollio** (destra
+più alta: inclinato a sinistra). Lo stesso con le **onde** per le navi: il
+materiale dell'acqua disegna onde di Gerstner, e la stessa formula dice
+quanto è alta l'acqua sotto la prua, la poppa e i fianchi.
+
+### Gli effetti del moto
+
+Gli sbuffi del danno, con altri numeri: lo **scarico** dei motori, la
+**polvere** dietro chi corre sul terreno asciutto, la **scia di
+condensazione** degli aerei nell'aria sotto i −40 gradi (il vapore dei gas di
+scarico gela: il criterio di Schmidt-Appleman), la scia bianca delle navi.
+
+I comandi: `geo.Entities.Lights [entità|0|1]`, `geo.Entities.Attitude 0|1`,
+`geo.Entities.MotionEffects 0|1`.
+
+---
+
+## 21.18 Che cosa manca
+
+I modelli sono finiti (da M1 a M7). Restano i protocolli: CIGI e DIS
+(che useranno le articolazioni, i componenti, il danno, le richieste di
+quota e di linea di vista di questo capitolo), poi HLA; e le viste
+multiple.
 
 ---
 
@@ -958,3 +1003,6 @@ La scaletta è nella sezione 11 di `modelli-design.md`:
 - Il **danno**: il peggiore fra protocollo e urti; la salute per parte, la
   robustezza; lo switch, l'annerito, gli **sbuffi** di fumo e fuoco, i
   **detriti** che rimbalzano; il calore dell'incendio nella termica.
+- Le **luci** (navigazione, anticollisione, fari, punti luce) con la
+  **dimensione minima in pixel**; il puntino da lontano; l'**assetto** dai
+  minimi quadrati di quattro punti (terreno, onde); scarico, polvere, scie.

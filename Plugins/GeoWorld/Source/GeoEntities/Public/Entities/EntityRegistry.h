@@ -147,6 +147,8 @@ namespace GeoWorld::Entities
 		std::vector<Models::FArticulationValue> Articulations;
 		std::vector<FAttachedStore> Stores;
 		FEntityAppearance Appearance;
+		/** Il protocollo manda l'aspetto (DIS): le luci sono le sue. Se no, le accende la notte. */
+		bool bAppearanceKnown = false;
 		FAttachment Attach;
 	};
 
@@ -244,7 +246,7 @@ namespace GeoWorld::Entities
 				}
 			}
 			if (Update.bHasStores) { Record.Stores = Update.Stores; }
-			if (Update.bHasAppearance) { Record.Appearance = Update.Appearance; }
+			if (Update.bHasAppearance) { Record.Appearance = Update.Appearance; Record.bAppearanceKnown = true; }
 			if (Update.bHasAttach) { Record.Attach = Update.Attach; }
 		}
 

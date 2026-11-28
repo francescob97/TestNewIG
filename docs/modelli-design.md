@@ -343,7 +343,7 @@ dover avere. In ordine di quanto si faranno sentire:
 ## 11. La scaletta
 
 Ogni pezzo si verifica prima del successivo; l'ordine si può cambiare. Da M1
-a M6 sono fatti: le sezioni dalla 12 alla 17 dicono cosa c'è.
+a M7 sono fatti: le sezioni dalla 12 alla 18 dicono cosa c'è.
 
 | | Pezzo | Si verifica con |
 |---|---|---|
@@ -1038,3 +1038,86 @@ lo switch e l'annerito coprono i casi comuni.
 M7: le luci e la visibilità (luci di navigazione, punti luce dei modelli, la
 dimensione minima in pixel), l'assetto sul terreno e sulle onde, gli effetti
 del moto (scarico, polvere, scie): gli sbuffi di questo pezzo.
+
+---
+
+## 18. Il settimo pezzo (M7): luci, visibilità, assetto, effetti del moto
+
+### 18.1 Dove sta
+
+| | |
+|---|---|
+| `GeoEntities/Public/Models/Visibility.h` | le luci (`FEntityLight`, `DefaultLights` per aerei, veicoli, navi; i punti luce del modello; la sezione `lights` del descrittore; `IsLightOn` con i lampeggi; `NightLightSwitches` quando il protocollo tace); i pixel (`ProjectedPixels`, `MinimumPixelDiameter`); il piano per quattro punti (`GroundPlane`); le scie (`ContrailForms`) |
+| `.../Models/Effects.h` | in più: lo scarico, la polvere, le scie di condensazione, la scia delle navi |
+| `.../Entities/EntityRegistry.h` | in più: `bAppearanceKnown` (il protocollo manda le luci, o le decide la notte) |
+| `GeoEntities/Public/GeoEntitySubsystem.h` | le luci di ogni entità a schermo (puntini con la dimensione minima in pixel, i lampeggi, al più dodici fari di Unreal vicini di notte), il puntino da lontano, l'assetto sul terreno e sulle onde in `ComputeTransform`, gli effetti del moto; `geo.Entities.Lights`, `Attitude`, `MotionEffects` |
+| `Tools/StandaloneTests/geovisibility_main.cpp` | 22 test: le luci di serie (rossa a sinistra), i lampeggi, il descrittore, i punti luce, i pixel, il piano per quattro punti (salita, lato, buca), le scie, gli effetti del moto |
+
+### 18.2 Decisioni prese scrivendo
+
+**Le luci come puntini.** Una luce di navigazione vista da 5 km è un punto:
+non illumina niente, deve solo vedersi. Ogni luce è una sfera del motore
+con `M_GeoEffect` (luce propria, scalata con la luce della scena),
+attaccata all'attore, con la **dimensione minima di 2,5 pixel**: il suo
+diametro è il più grande fra quello vero (40 cm) e quello che a quella
+distanza fa 2,5 pixel. Come i lampioni e le stelle. Solo i fari che
+illuminano davvero (atterraggio, auto) diventano luci di Unreal (spot,
+senza ombre), e solo per le entità vicine (600 m), di notte, al più dodici
+in tutto: le luci dinamiche costano.
+
+**Quali luci.** Le regole: un aereo ha la rossa a **sinistra** (y negativo
+nell'attore), la verde a destra, la bianca in coda, l'anticollisione rossa che
+lampeggia sopra e sotto (sfasate), i flash bianchi alle estremità delle ali,
+i fari di atterraggio; un veicolo i fari davanti, le rosse dietro, gli stop;
+una nave la testa d'albero, le luci di via, la poppa. Messe sul contenitore
+del modello (le estremità delle ali sono gli estremi di destra e sinistra).
+Il descrittore (`lights`) le sostituisce; i punti luce del file (OpenFlight,
+glTF) si aggiungono, del loro colore.
+
+**Chi le accende.** DIS lo dice nei bit di aspetto: allora sono le sue
+(`bAppearanceKnown`). Se il protocollo tace (la memoria condivisa, CIGI):
+di notte (il sole sotto i −3 gradi) navigazione, fari e luci posteriori;
+l'anticollisione sempre; i fari di atterraggio per gli aerei bassi (sotto i
+1500 m) e lenti (sotto i 90 m/s). Un'entità distrutta è buia.
+
+**Da lontano.** Sotto i 3 pixel il modello sparirebbe: si accende un puntino
+del colore della fazione, largo 3 pixel. Il campo visivo e le righe dello
+schermo vengono dalla camera del Play (60 gradi su 1080 righe se non c'è).
+
+**L'assetto sul terreno.** Chi sta appoggiato prende dal terreno anche la
+pendenza: la quota del suolo in quattro punti (davanti e dietro a 0,4 della
+lunghezza, a sinistra e a destra a 0,4 della larghezza, girati con la sua
+imbardata), il piano dei minimi quadrati, e da lì la quota del centro, il
+beccheggio e il rollio. Dieci volte al secondo (quattro quote costano), con
+uno smussamento: una buca non fa saltare il mezzo. L'imbardata resta quella
+del protocollo.
+
+**Le navi sulle onde.** Le onde sono quelle che il materiale dell'acqua
+disegna (`FWaveField`, le stesse coordinate nord/est del mondo di Unreal):
+l'altezza di Gerstner nei quattro punti dello scafo dà il sussulto (la
+media), il beccheggio e il rollio, che si sommano a quelli del protocollo.
+Uno scafo lungo media da solo le onde corte: una portaerei non balla come
+una barca.
+
+**Gli effetti del moto** sono gli sbuffi di M6 con altri numeri: lo scarico
+(un motore acceso, tenue), la polvere dietro un mezzo di terra che corre
+(dai 4 m/s, niente sul bagnato: il meteo dice quanto è bagnato il suolo), la
+scia di condensazione degli aerei (motore acceso, sopra gli 80 m/s, aria
+sotto i −40 gradi: il criterio di Schmidt-Appleman senza l'umidità, che non
+sappiamo; gli sbuffi restano dove nascono e la scia è una riga lunga
+chilometri), la scia bianca delle navi.
+
+### 18.3 Cosa non è provato
+
+Il codice Unreal (non si compila qui): i puntini delle luci, i fari, il
+puntino da lontano, l'assetto, gli effetti del moto. Lo strato puro sì: 22
+test. La scia di condensazione non guarda l'umidità; la scia delle navi è
+fatta di sbuffi (la schiuma vera sulla superficie dell'acqua sarebbe del
+materiale dell'acqua).
+
+### 18.4 Il prossimo pezzo
+
+I modelli sono finiti (M1–M7). Poi i protocolli: CIGI (l'adattatore UDP con
+i suoi pacchetti, che userà le articolazioni, i componenti, le richieste di
+quota e di linea di vista), DIS (le PDU di stato in ingresso e in uscita),
+HLA.

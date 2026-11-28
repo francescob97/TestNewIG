@@ -4,7 +4,7 @@
 > Non modificarlo a mano: i controlli statici (`CheckSourceDiscipline.sh`, regola 7)
 > dicono quando e' indietro. In Unreal lo stesso elenco lo da' `geo.Help`.
 
-**185 comandi** in 14 gruppi.
+**188 comandi** in 14 gruppi.
 
 ## Come si usano
 
@@ -55,7 +55,7 @@
 - [Gli edifici](#gli-edifici) — `geo.Buildings.*`, 9 comandi
 - [Il cielo](#il-cielo) — `geo.Sky.*`, 18 comandi
 - [La camera di volo](#la-camera-di-volo) — `geo.Fly.*`, 2 comandi
-- [Entities](#entities) — `geo.Entities.*`, 29 comandi
+- [Entities](#entities) — `geo.Entities.*`, 32 comandi
 - [Lights](#lights) — `geo.Lights.*`, 11 comandi
 
 ## Generale
@@ -315,6 +315,9 @@ Solo in Play: velocita' proporzionale alla quota.
 | `geo.Entities.HOT [lat lon]` | la quota del terreno disegnato (ellissoidica) in un punto, o sotto la camera (Height Of Terrain, come la chiede CIGI). |
 | `geo.Entities.HAT <entita'>` | quanto un'entita' sta sopra il terreno disegnato (Height Above Terrain), m. |
 | `geo.Entities.LOS <da> <a>` | la linea di vista fra due entita' (o 'camera'): si vedono, o che cosa le separa (il terreno, un'altra entita' con la sua parte) e dove. |
+| `geo.Entities.Lights [entita'\|0\|1]` | le luci delle entita' (navigazione, anticollisione, fari, punti luce del modello; le accende il protocollo o la notte): l'elenco di un'entita', o 1/0 per accenderle o spegnerle tutte. |
+| `geo.Entities.Attitude [0\|1]` | l'assetto: chi sta appoggiato segue la pendenza del terreno (quattro punti), le navi beccheggiano e rollano sulle onde. |
+| `geo.Entities.MotionEffects [0\|1]` | gli effetti del moto: lo scarico dei motori, la polvere dietro chi corre (non sul bagnato), le scie di condensazione sotto i -40 gradi, la scia delle navi. |
 | `geo.Entities.Damage <entita'> [0\|1\|2\|3\|reset\|hit <parte> <kJ>]` | il danno: senza altro lo stato (livello, salute delle parti, fumo, fuoco); un livello (0 intatto .. 3 distrutto: brucia e le parti volano via), reset la ripara, hit un colpo di tanti kJ su una parte. |
 | `geo.Entities.Thermal [entita'] [soak]` | la termica: senza argomenti il mondo (sole, nuvole) e quante entita'; con un'entita' le sue zone (scafo, motore, scarico...) con le temperature; soak la porta a regime adesso (soak da solo: tutte). |
 | `geo.Entities.ThermalView [0\|1] [min max]` | i falsi colori: ogni parte del colore della temperatura della sua zona, da min (nero) a max (bianco) gradi; default -20 e 120. |
@@ -356,7 +359,7 @@ Non sono di GeoWorld, ma la documentazione li usa spesso.
 | File | Comandi |
 |---|---|
 | `Plugins/GeoWorld/Source/GeoCore/Private/GeoCoreModule.cpp` | 10 |
-| `Plugins/GeoWorld/Source/GeoEntities/Private/GeoEntitiesModule.cpp` | 29 |
+| `Plugins/GeoWorld/Source/GeoEntities/Private/GeoEntitiesModule.cpp` | 32 |
 | `Plugins/GeoWorld/Source/GeoRender/Private/GeoRenderModule.cpp` | 134 |
 | `Plugins/GeoWorld/Source/GeoTiles/Private/GeoTilesModule.cpp` | 10 |
 | `Plugins/GeoWorld/Source/GeoWorldEditor/Private/GeoTerrainMaterialFactory.cpp` | 1 |

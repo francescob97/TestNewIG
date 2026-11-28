@@ -19,6 +19,7 @@
 #include "Models/ModelLoader.h"
 #include "Models/RigDrive.h"
 #include "Models/Thermal.h"
+#include "Models/Visibility.h"
 #include "Sources/GeoSharedMemorySource.h"
 #include "Sky/GeoSkySubsystem.h"
 #include "Water/GeoWaterSubsystem.h"
@@ -26,6 +27,7 @@
 
 #include "CanvasItem.h"
 #include "Components/SceneComponent.h"
+#include "Components/SpotLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Debug/DebugDrawService.h"
 #include "DrawDebugHelpers.h"
@@ -34,6 +36,8 @@
 #include "Engine/Font.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Engine/GameViewportClient.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
@@ -44,6 +48,7 @@
 #include "Misc/Paths.h"
 #include "SceneInterface.h"
 #include "SceneView.h"
+#include "UnrealClient.h"
 #include "UObject/Package.h"
 
 #include <algorithm>
@@ -420,6 +425,7 @@ void UGeoEntitySubsystem::Tick(float DeltaTime)
 	UpdateActors(Now);
 	UpdateCollisions(Now);
 	UpdateDamage(Now, DeltaTime);
+	UpdateLights(Now);
 	UpdateThermal(Now);
 	UpdateFollow(Now);
 	if (bShowDebugOverlay) { DrawDebug(Now); }
@@ -554,11 +560,88 @@ bool UGeoEntitySubsystem::ComputeTransform(const FEntityRecord& Record, FVisual*
 		}
 	}
 
+	// L'assetto (M7): chi sta appoggiato segue la pendenza (quattro punti del terreno), una nave le onde.
+	FQuatD Orientation = Pose.Orientation;
+	const bool bShip = Record.Kind.Kind == 1 && Record.Kind.Domain == 3 && !Record.bClampToGround;
+	if (Visual && bGroundAttitude && ((Record.bClampToGround && Visual->bHasGround) || bShip))
+	{
+		const double HalfLength = 0.4 * FMath::Max(0.5, Visual->BoundsMax[0] - Visual->BoundsMin[0]);
+		const double HalfWidth = 0.4 * FMath::Max(0.5, Visual->BoundsMax[1] - Visual->BoundsMin[1]);
+		FEuler Local = LocalEulerFromOrientation(OutGeodetic.LatRad, OutGeodetic.LonRad, Pose.Orientation);
+		// Davanti a sinistra, davanti a destra, dietro a sinistra, dietro a destra: nel NED, girati dell'imbardata.
+		const double Signs[4][2] = { { 1.0, -1.0 }, { 1.0, 1.0 }, { -1.0, -1.0 }, { -1.0, 1.0 } };
+		const double CosYaw = FMath::Cos(Local.Yaw), SinYaw = FMath::Sin(Local.Yaw);
+		const auto Corner = [&](int32 Index, double& OutNorth, double& OutEast)
+		{
+			const double X = Signs[Index][0] * HalfLength, Y = Signs[Index][1] * HalfWidth;
+			OutNorth = X * CosYaw - Y * SinYaw;
+			OutEast = X * SinYaw + Y * CosYaw;
+		};
+		if (!bShip)
+		{
+			// Il terreno: dieci volte al secondo (quattro quote costano), smussato.
+			if (Now >= Visual->NextAttitude)
+			{
+				Visual->NextAttitude = Now + 0.1;
+				double Heights[4];
+				int32 Known = 0;
+				for (int32 Index = 0; Index < 4; ++Index)
+				{
+					double North = 0.0, East = 0.0;
+					Corner(Index, North, East);
+					const double LatDeg = (OutGeodetic.LatRad + North / 6371000.0) / Core::DegToRad;
+					const double LonDeg = (OutGeodetic.LonRad + East / (6371000.0 * FMath::Max(0.01, FMath::Cos(OutGeodetic.LatRad)))) / Core::DegToRad;
+					Heights[Index] = Visual->GroundM;
+					if (UGeoPositionHudSubsystem::GroundHeightAt(World, LonDeg, LatDeg, Heights[Index])) { ++Known; }
+				}
+				if (Known >= 3)
+				{
+					double Height = 0.0, Pitch = 0.0, Roll = 0.0;
+					GeoWorld::Models::GroundPlane(Heights, HalfLength, HalfWidth, Height, Pitch, Roll);
+					const double Blend = Visual->bHasAttitude ? 0.5 : 1.0;
+					Visual->AttitudeHeightM += (Height - Visual->AttitudeHeightM) * Blend;
+					Visual->AttitudePitchDeg += (Pitch - Visual->AttitudePitchDeg) * Blend;
+					Visual->AttitudeRollDeg += (Roll - Visual->AttitudeRollDeg) * Blend;
+					Visual->bHasAttitude = true;
+				}
+			}
+			if (Visual->bHasAttitude)
+			{
+				OutGeodetic.HeightM = Visual->AttitudeHeightM;
+				Position = Core::GeodeticToEcef(OutGeodetic);
+				Local.Pitch = Visual->AttitudePitchDeg * Core::DegToRad;
+				Local.Roll = Visual->AttitudeRollDeg * Core::DegToRad;
+				Orientation = OrientationFromLocalEuler(OutGeodetic.LatRad, OutGeodetic.LonRad, Local);
+			}
+		}
+		else if (const UGeoWaterSubsystem* Water = World->GetSubsystem<UGeoWaterSubsystem>())
+		{
+			// Le onde: l'altezza di Gerstner nei quattro punti dello scafo, con le coordinate del mondo di Unreal
+			// (nord, est: le stesse del materiale dell'acqua). Il sussulto e' la media, poi beccheggio e rollio.
+			double Heights[4];
+			for (int32 Index = 0; Index < 4; ++Index)
+			{
+				double North = 0.0, East = 0.0;
+				Corner(Index, North, East);
+				const Core::FUnrealPos Hull = Snapshot.Georeference.EcefToUnreal(Position + NedToEcef(OutGeodetic.LatRad, OutGeodetic.LonRad, Core::FEcef{ North, East, 0.0 }));
+				double DisplacedNorth = 0.0, DisplacedEast = 0.0;
+				Water->GetWaveField().Displacement(Hull.X * Units::UuToMeters, Hull.Y * Units::UuToMeters, DisplacedNorth, DisplacedEast, Heights[Index]);
+			}
+			double Heave = 0.0, Pitch = 0.0, Roll = 0.0;
+			GeoWorld::Models::GroundPlane(Heights, HalfLength, HalfWidth, Heave, Pitch, Roll);
+			OutGeodetic.HeightM += Heave;
+			Position = Core::GeodeticToEcef(OutGeodetic);
+			Local.Pitch += Pitch * Core::DegToRad;
+			Local.Roll += Roll * Core::DegToRad;
+			Orientation = OrientationFromLocalEuler(OutGeodetic.LatRad, OutGeodetic.LonRad, Local);
+		}
+	}
+
 	const Core::FUnrealPos Location = Snapshot.Georeference.EcefToUnreal(Position);
 	OutLocation = FVector(Location.X, Location.Y, Location.Z);
 	// Gli assi dell'attore direttamente nello spazio di Unreal: le righe sono
 	// X, Y, Z (EntityFrames.h, trappola 3). Determinante +1: ToQuat e' lecito.
-	const Core::FMat3 Axes = ActorAxesInUnreal(Snapshot.Georeference.GetEcefToUeBasis(), Pose.Orientation);
+	const Core::FMat3 Axes = ActorAxesInUnreal(Snapshot.Georeference.GetEcefToUeBasis(), Orientation);
 	const FMatrix Rotation(
 		FPlane(Axes.M[0][0], Axes.M[0][1], Axes.M[0][2], 0.0),
 		FPlane(Axes.M[1][0], Axes.M[1][1], Axes.M[1][2], 0.0),
@@ -774,6 +857,38 @@ AActor* UGeoEntitySubsystem::SpawnActorFor(const FEntityRecord& Record, FVisual&
 		Visual.ExtentM = Measure.Extent();
 	}
 
+	// Il contenitore nell'attore: dal rig, o dalle scatole della forma di collisione (luci, effetti, assetto).
+	if (Visual.FileModel.IsValid() && Visual.FileModel->Rig.IsValid() && Visual.Parts.Num() > 0)
+	{
+		for (int32 Axis = 0; Axis < 3; ++Axis)
+		{
+			Visual.BoundsMin[Axis] = Visual.FileModel->Rig->BoundsMin[Axis];
+			Visual.BoundsMax[Axis] = Visual.FileModel->Rig->BoundsMax[Axis];
+		}
+	}
+	else if (Visual.Collision.IsValid() && !Visual.Collision->Shapes.empty())
+	{
+		for (int32 Axis = 0; Axis < 3; ++Axis) { Visual.BoundsMin[Axis] = 1e30; Visual.BoundsMax[Axis] = -1e30; }
+		for (const GeoWorld::Models::FCollisionShape& Shape : Visual.Collision->Shapes)
+		{
+			for (int32 Axis = 0; Axis < 3; ++Axis)
+			{
+				Visual.BoundsMin[Axis] = FMath::Min(Visual.BoundsMin[Axis], Shape.Local.T[Axis] - Shape.Half[Axis]);
+				Visual.BoundsMax[Axis] = FMath::Max(Visual.BoundsMax[Axis], Shape.Local.T[Axis] + Shape.Half[Axis]);
+			}
+		}
+	}
+	// Le luci: quelle del descrittore, o quelle di serie del dominio; piu' i punti luce del file.
+	{
+		const bool bFileLights = Visual.FileModel.IsValid() && Visual.FileModel->Lights.IsValid() && Visual.Parts.Num() > 0;
+		if (bFileLights && Visual.FileModel->Lights->bFromDescriptor) { Visual.Lights = Visual.FileModel->Lights; }
+		else
+		{
+			GeoWorld::Models::FLightModel Lights = GeoWorld::Models::DefaultLights(Record.Kind.Kind, Record.Kind.Domain, Visual.BoundsMin, Visual.BoundsMax);
+			if (bFileLights) { for (const GeoWorld::Models::FEntityLight& Light : Visual.FileModel->Lights->Lights) { Lights.Lights.push_back(Light); } }
+			Visual.Lights = MakeShared<const GeoWorld::Models::FLightModel, ESPMode::ThreadSafe>(MoveTemp(Lights));
+		}
+	}
 	// Senza modello da file: il danno di serie, con fumo e fuoco dall'alto della forma.
 	if (!Visual.Damage.IsValid())
 	{
@@ -2851,6 +2966,7 @@ void UGeoEntitySubsystem::UpdateDamage(double Now, double DeltaSeconds)
 		}
 		if (!Visual.bThermalShown && FMath::Abs(Look.Char - Visual.AppliedChar) > 0.01) { ApplyCharLook(Visual, Look.Char, *Record); }
 		UpdateEffects(Visual, *Record, Look, Now, DeltaSeconds);
+		UpdateMotionEffects(Visual, *Record, Now, DeltaSeconds);
 	}
 	UpdateDebris(DeltaSeconds);
 }
@@ -2925,129 +3041,156 @@ void UGeoEntitySubsystem::ClearCharLook(FVisual& Visual, const FEntityRecord* Re
 	Visual.CharMaterials.Reset();
 }
 
-void UGeoEntitySubsystem::UpdateEffects(FVisual& Visual, const FEntityRecord& Record, const GeoWorld::Models::FDamageLook& Look, double Now, double DeltaSeconds)
+bool UGeoEntitySubsystem::EnsureEffectAssets()
 {
-	AActor* Actor = Visual.Actor.Get();
-	if (!Actor || !Visual.Damage.IsValid()) { return; }
-	if (!Look.bSmoke && !Look.bFire && Visual.Effects.Num() == 0) { return; }
-	UWorld* World = GetWorld();
-	const UGeoreferenceSubsystem* Georeference = World ? World->GetSubsystem<UGeoreferenceSubsystem>() : nullptr;
-	if (!Georeference) { return; }
 	if (!SphereMesh.IsValid())
 	{
 		SphereMesh.Reset(LoadObject<UStaticMesh>(nullptr, EntitySphereMeshPath, nullptr, LOAD_NoWarn | LOAD_Quiet));
-		if (!SphereMesh.IsValid()) { return; }
+		if (!SphereMesh.IsValid()) { return false; }
 	}
 	if (!EffectMaterial.IsValid())
 	{
 		UMaterialInterface* Translucent = LoadObject<UMaterialInterface>(nullptr, EntityEffectMaterialPath, nullptr, LOAD_NoWarn | LOAD_Quiet);
 		bEffectTranslucent = Translucent != nullptr;
 		EffectMaterial.Reset(Translucent ? Translucent : LoadObject<UMaterialInterface>(nullptr, EntityMaterialPath, nullptr, LOAD_NoWarn | LOAD_Quiet));
-		if (!EffectMaterial.IsValid()) { return; }
 	}
+	return EffectMaterial.IsValid();
+}
+
+UGeoEntitySubsystem::FVisual::FEffectVisual UGeoEntitySubsystem::CreateEffectVisual(AActor* Actor, int32 Capacity, uint32 Seed)
+{
+	FVisual::FEffectVisual Effect;
+	Effect.Emitter = GeoWorld::Models::FPuffEmitter(static_cast<size_t>(FMath::Max(1, Capacity)), Seed);
+	if (!Actor || !EnsureEffectAssets()) { return Effect; }
 	USceneComponent* Root = Actor->GetRootComponent();
+	for (int32 Index = 0; Index < Capacity; ++Index)
+	{
+		UStaticMeshComponent* Puff = NewObject<UStaticMeshComponent>(Actor);
+		Puff->SetMobility(EComponentMobility::Movable);
+		Puff->SetStaticMesh(SphereMesh.Get());
+		Puff->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Puff->SetCastShadow(false);
+		// La posizione la decide lo sbuffo (nel mondo), non l'attore.
+		Puff->SetUsingAbsoluteLocation(true);
+		Puff->SetUsingAbsoluteRotation(true);
+		Puff->SetUsingAbsoluteScale(true);
+		UMaterialInstanceDynamic* Material = UMaterialInstanceDynamic::Create(EffectMaterial.Get(), Actor);
+		Puff->SetMaterial(0, Material);
+		Puff->SetVisibility(false);
+		if (Root) { Puff->SetupAttachment(Root); }
+		Puff->RegisterComponent();
+		Effect.Components.Add(Puff);
+		Effect.Materials.Add(Material);
+	}
+	return Effect;
+}
+
+bool UGeoEntitySubsystem::StepEffectVisual(FVisual::FEffectVisual& Effect, const GeoWorld::Models::FPuffSettings& InSettings, const double Source[3],
+	const double Up[3], const double Wind[3], double DeltaSeconds, bool bEmit, double GlowScale)
+{
+	UWorld* World = GetWorld();
+	const UGeoreferenceSubsystem* Georeference = World ? World->GetSubsystem<UGeoreferenceSubsystem>() : nullptr;
+	if (!Georeference) { return false; }
+	const GeoWorld::Models::FPuffSettings Settings = GeoWorld::Models::FitPuffsToCapacity(InSettings, static_cast<size_t>(FMath::Max(1, Effect.Components.Num())));
+	GeoWorld::Models::StepPuffs(Effect.Emitter, Settings, Source, Up, Wind, DeltaSeconds, bEmit);
+	const FGeoreferenceSnapshot Snapshot = Georeference->GetSnapshot();
+	const FLinearColor Colour(static_cast<float>(Settings.Colour[0]), static_cast<float>(Settings.Colour[1]), static_cast<float>(Settings.Colour[2]));
+	bool bAlive = false;
+	for (int32 Index = 0; Index < Effect.Components.Num() && static_cast<size_t>(Index) < Effect.Emitter.Puffs.size(); ++Index)
+	{
+		UStaticMeshComponent* Puff = Effect.Components[Index].Get();
+		UMaterialInstanceDynamic* Material = Effect.Materials.IsValidIndex(Index) ? Effect.Materials[Index].Get() : nullptr;
+		if (!Puff) { continue; }
+		const GeoWorld::Models::FPuff& State = Effect.Emitter.Puffs[static_cast<size_t>(Index)];
+		const double Opacity = State.bAlive ? GeoWorld::Models::PuffOpacity(State, Settings) : 0.0;
+		// Senza il materiale traslucido le sfere sono opache: si mostrano solo quelle ben visibili.
+		const bool bShow = State.bAlive && Opacity > (bEffectTranslucent ? 0.005 : 0.15);
+		bAlive = bAlive || State.bAlive;
+		if (Puff->IsVisible() != bShow) { Puff->SetVisibility(bShow); }
+		if (!bShow) { continue; }
+		const Core::FUnrealPos Where = Snapshot.Georeference.EcefToUnreal(Core::FEcef{ State.Position[0], State.Position[1], State.Position[2] });
+		// La sfera del motore e' larga 1 m a scala 1: la scala e' il diametro in metri.
+		Puff->SetWorldLocation(FVector(Where.X, Where.Y, Where.Z));
+		Puff->SetWorldScale3D(FVector(GeoWorld::Models::PuffSize(State, Settings)));
+		if (!Material) { continue; }
+		if (bEffectTranslucent)
+		{
+			Material->SetVectorParameterValue(TEXT("Colour"), Colour);
+			Material->SetScalarParameterValue(TEXT("Opacity"), static_cast<float>(Opacity));
+			Material->SetScalarParameterValue(TEXT("Glow"), static_cast<float>(Settings.Glow * GlowScale));
+		}
+		else
+		{
+			Material->SetVectorParameterValue(TEXT("Color"), Colour);
+		}
+	}
+	return bAlive;
+}
+
+namespace
+{
+	/** Il vento di riferimento del meteo nell'ECEF, in un punto (dagli assi locali nord, est). */
+	Core::FEcef EntityReferenceWind(const UWorld* World, const Core::FEcef& Where)
+	{
+		const UGeoWeatherSubsystem* Weather = World ? World->GetSubsystem<UGeoWeatherSubsystem>() : nullptr;
+		if (!Weather) { return Core::FEcef{}; }
+		const GeoWorld::Weather::FWind Reference = Weather->GetReferenceWind();
+		double North = 0.0, East = 0.0;
+		Reference.Toward(North, East);
+		const Core::FGeodetic G = Core::EcefToGeodetic(Where);
+		const Core::FEcef EastAxis{ -std::sin(G.LonRad), std::cos(G.LonRad), 0.0 };
+		const Core::FEcef NorthAxis{ -std::sin(G.LatRad) * std::cos(G.LonRad), -std::sin(G.LatRad) * std::sin(G.LonRad), std::cos(G.LatRad) };
+		return (EastAxis * East + NorthAxis * North) * Reference.SpeedMs;
+	}
+
+	/** La luce propria (fuoco, luci) va scalata con la luce della scena: di giorno 20 sarebbe niente. */
+	double EntityGlowScale(const UWorld* World)
+	{
+		const UGeoSkySubsystem* Sky = World ? World->GetSubsystem<UGeoSkySubsystem>() : nullptr;
+		return Sky ? FMath::Max(1.0, Sky->GetSceneLux() / (GeoWorld::Models::ThermalConstants::Pi * 20.0)) : 1.0;
+	}
+}
+
+void UGeoEntitySubsystem::UpdateEffects(FVisual& Visual, const FEntityRecord& Record, const GeoWorld::Models::FDamageLook& Look, double Now, double DeltaSeconds)
+{
+	AActor* Actor = Visual.Actor.Get();
+	if (!Actor || !Visual.Damage.IsValid()) { return; }
+	if (!Look.bSmoke && !Look.bFire && Visual.Effects.Num() == 0) { return; }
+	UWorld* World = GetWorld();
 	// Gli emettitori, una volta: uno per punto del fumo e uno per punto del fuoco, ognuno con le sue sfere.
 	if (Visual.Effects.Num() == 0)
 	{
-		const auto AddEmitter = [&](int32 Point, bool bFire)
+		const uint32 Seed = static_cast<uint32>(GetTypeHash(Record.Key));
+		for (int32 Point = 0; Point < static_cast<int32>(Visual.Damage->SmokePoints.size()); ++Point)
 		{
-			const int32 Capacity = bFire ? EntityFirePuffs : EntitySmokePuffs;
-			FVisual::FEffectVisual& Effect = Visual.Effects.AddDefaulted_GetRef();
-			Effect.Emitter = GeoWorld::Models::FPuffEmitter(static_cast<size_t>(Capacity), static_cast<uint32_t>(GetTypeHash(Record.Key)) + static_cast<uint32_t>(Point * 2 + (bFire ? 1 : 0)));
+			FVisual::FEffectVisual& Effect = Visual.Effects.Add_GetRef(CreateEffectVisual(Actor, EntitySmokePuffs, Seed + static_cast<uint32>(Point) * 2u));
 			Effect.Point = Point;
-			Effect.bFire = bFire;
-			for (int32 Index = 0; Index < Capacity; ++Index)
-			{
-				UStaticMeshComponent* Puff = NewObject<UStaticMeshComponent>(Actor);
-				Puff->SetMobility(EComponentMobility::Movable);
-				Puff->SetStaticMesh(SphereMesh.Get());
-				Puff->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-				Puff->SetCastShadow(false);
-				// La posizione la decide lo sbuffo (nel mondo), non l'attore.
-				Puff->SetUsingAbsoluteLocation(true);
-				Puff->SetUsingAbsoluteRotation(true);
-				Puff->SetUsingAbsoluteScale(true);
-				UMaterialInstanceDynamic* Material = UMaterialInstanceDynamic::Create(EffectMaterial.Get(), Actor);
-				Puff->SetMaterial(0, Material);
-				Puff->SetVisibility(false);
-				if (Root) { Puff->SetupAttachment(Root); }
-				Puff->RegisterComponent();
-				Effect.Components.Add(Puff);
-				Effect.Materials.Add(Material);
-			}
-		};
-		for (int32 Point = 0; Point < static_cast<int32>(Visual.Damage->SmokePoints.size()); ++Point) { AddEmitter(Point, false); }
-		for (int32 Point = 0; Point < static_cast<int32>(Visual.Damage->FirePoints.size()); ++Point) { AddEmitter(Point, true); }
+		}
+		for (int32 Point = 0; Point < static_cast<int32>(Visual.Damage->FirePoints.size()); ++Point)
+		{
+			FVisual::FEffectVisual& Effect = Visual.Effects.Add_GetRef(CreateEffectVisual(Actor, EntityFirePuffs, Seed + static_cast<uint32>(Point) * 2u + 1u));
+			Effect.Point = Point;
+			Effect.bFire = true;
+		}
 	}
-
 	GeoWorld::Models::FAffine RootToWorld;
 	if (!RootToEcef(Record, Visual, Now, RootToWorld)) { return; }
 	const Core::FEcef RootPoint{ RootToWorld.T[0], RootToWorld.T[1], RootToWorld.T[2] };
 	const Core::FEcef Up = EntityGeodeticUp(RootPoint);
-	// Il vento di riferimento, dagli assi locali (nord, est) all'ECEF.
-	Core::FEcef Wind{ 0.0, 0.0, 0.0 };
-	if (const UGeoWeatherSubsystem* Weather = World->GetSubsystem<UGeoWeatherSubsystem>())
-	{
-		const GeoWorld::Weather::FWind Reference = Weather->GetReferenceWind();
-		double North = 0.0, East = 0.0;
-		Reference.Toward(North, East);
-		const Core::FGeodetic G = Core::EcefToGeodetic(RootPoint);
-		const Core::FEcef EastAxis{ -std::sin(G.LonRad), std::cos(G.LonRad), 0.0 };
-		const Core::FEcef NorthAxis{ -std::sin(G.LatRad) * std::cos(G.LonRad), -std::sin(G.LatRad) * std::sin(G.LonRad), std::cos(G.LatRad) };
-		Wind = (EastAxis * East + NorthAxis * North) * Reference.SpeedMs;
-	}
-	// La luce propria del fuoco va scalata con la luce della scena: di giorno 20 sarebbe niente.
-	double GlowScale = 1.0;
-	if (const UGeoSkySubsystem* Sky = World->GetSubsystem<UGeoSkySubsystem>())
-	{
-		GlowScale = FMath::Max(1.0, Sky->GetSceneLux() / (GeoWorld::Models::ThermalConstants::Pi * 20.0));
-	}
-	const FGeoreferenceSnapshot Snapshot = Georeference->GetSnapshot();
+	const Core::FEcef Wind = EntityReferenceWind(World, RootPoint);
 	const double UpArray[3] = { Up.X, Up.Y, Up.Z }, WindArray[3] = { Wind.X, Wind.Y, Wind.Z };
+	const double GlowScale = EntityGlowScale(World);
 	bool bAnyAlive = false;
 	for (FVisual::FEffectVisual& Effect : Visual.Effects)
 	{
 		const std::vector<std::array<double, 3>>& Points = Effect.bFire ? Visual.Damage->FirePoints : Visual.Damage->SmokePoints;
-		if (!Points.empty() && static_cast<size_t>(Effect.Point) < Points.size())
-		{
-			const GeoWorld::Models::FPuffSettings Settings = GeoWorld::Models::FitPuffsToCapacity(
-				Effect.bFire ? GeoWorld::Models::FireSettings(Visual.ExtentM) : GeoWorld::Models::SmokeSettings(Look.SmokeAmount, Visual.ExtentM),
-				static_cast<size_t>(Effect.Components.Num()));
-			double Source[3];
-			const double Local[3] = { Points[static_cast<size_t>(Effect.Point)][0], Points[static_cast<size_t>(Effect.Point)][1], Points[static_cast<size_t>(Effect.Point)][2] };
-			RootToWorld.ApplyPoint(Local, Source);
-			GeoWorld::Models::StepPuffs(Effect.Emitter, Settings, Source, UpArray, WindArray, DeltaSeconds, Effect.bFire ? Look.bFire : Look.bSmoke);
-			const FLinearColor Colour(static_cast<float>(Settings.Colour[0]), static_cast<float>(Settings.Colour[1]), static_cast<float>(Settings.Colour[2]));
-			for (int32 Index = 0; Index < Effect.Components.Num() && static_cast<size_t>(Index) < Effect.Emitter.Puffs.size(); ++Index)
-			{
-				UStaticMeshComponent* Puff = Effect.Components[Index].Get();
-				UMaterialInstanceDynamic* Material = Effect.Materials.IsValidIndex(Index) ? Effect.Materials[Index].Get() : nullptr;
-				if (!Puff) { continue; }
-				const GeoWorld::Models::FPuff& State = Effect.Emitter.Puffs[static_cast<size_t>(Index)];
-				const double Opacity = State.bAlive ? GeoWorld::Models::PuffOpacity(State, Settings) : 0.0;
-				// Senza il materiale traslucido le sfere sono opache: si mostrano solo quelle ben visibili.
-				const bool bShow = State.bAlive && Opacity > (bEffectTranslucent ? 0.005 : 0.15);
-				if (Puff->IsVisible() != bShow) { Puff->SetVisibility(bShow); }
-				if (!bShow) { continue; }
-				bAnyAlive = true;
-				const Core::FUnrealPos Where = Snapshot.Georeference.EcefToUnreal(Core::FEcef{ State.Position[0], State.Position[1], State.Position[2] });
-				// La sfera del motore e' larga 1 m a scala 1: la scala e' il diametro in metri.
-				Puff->SetWorldLocation(FVector(Where.X, Where.Y, Where.Z));
-				Puff->SetWorldScale3D(FVector(GeoWorld::Models::PuffSize(State, Settings)));
-				if (!Material) { continue; }
-				if (bEffectTranslucent)
-				{
-					Material->SetVectorParameterValue(TEXT("Colour"), Colour);
-					Material->SetScalarParameterValue(TEXT("Opacity"), static_cast<float>(Opacity));
-					Material->SetScalarParameterValue(TEXT("Glow"), static_cast<float>(Settings.Glow * GlowScale));
-				}
-				else
-				{
-					Material->SetVectorParameterValue(TEXT("Color"), Colour);
-				}
-			}
-		}
-		bAnyAlive = bAnyAlive || Effect.Emitter.AliveCount() > 0;
+		if (static_cast<size_t>(Effect.Point) >= Points.size()) { continue; }
+		double Source[3];
+		const double Local[3] = { Points[static_cast<size_t>(Effect.Point)][0], Points[static_cast<size_t>(Effect.Point)][1], Points[static_cast<size_t>(Effect.Point)][2] };
+		RootToWorld.ApplyPoint(Local, Source);
+		const GeoWorld::Models::FPuffSettings Settings = Effect.bFire ? GeoWorld::Models::FireSettings(Visual.ExtentM)
+			: GeoWorld::Models::SmokeSettings(Look.SmokeAmount, Visual.ExtentM);
+		bAnyAlive = StepEffectVisual(Effect, Settings, Source, UpArray, WindArray, DeltaSeconds, Effect.bFire ? Look.bFire : Look.bSmoke, GlowScale) || bAnyAlive;
 	}
 	// Spento tutto e niente piu' da emettere: via le sfere.
 	if (!bAnyAlive && !Look.bSmoke && !Look.bFire)
@@ -3058,6 +3201,85 @@ void UGeoEntitySubsystem::UpdateEffects(FVisual& Visual, const FEntityRecord& Re
 		}
 		Visual.Effects.Reset();
 	}
+}
+
+void UGeoEntitySubsystem::UpdateMotionEffects(FVisual& Visual, const FEntityRecord& Record, double Now, double DeltaSeconds)
+{
+	AActor* Actor = Visual.Actor.Get();
+	if (!Actor) { return; }
+	const auto Clear = [&Visual]()
+	{
+		for (FVisual::FEffectVisual& Effect : Visual.MotionEffects)
+		{
+			for (const TWeakObjectPtr<UStaticMeshComponent>& Puff : Effect.Components) { if (Puff.IsValid()) { Puff->DestroyComponent(); } }
+		}
+		Visual.MotionEffects.Reset();
+	};
+	if (!bMotionEffects) { Clear(); return; }
+	UWorld* World = GetWorld();
+	const FThermalTrack* Track = ThermalTracks.Find(Record.Key);
+	const double GroundSpeed = Track ? Track->Inputs.GroundSpeed : 0.0;
+	const double AirSpeed = Track ? Track->Inputs.AirSpeed : 0.0;
+	const double AirC = Track ? Track->Environment.AirK - GeoWorld::Models::ThermalConstants::ZeroCelsiusK : 15.0;
+	const bool bAlive = CurrentDamageLook(Record, Now).Level < GeoWorld::Models::DamageDestroyed;
+	const bool bEngine = bAlive && IsEngineOn(Record);
+	const double* Min = Visual.BoundsMin;
+	const double* Max = Visual.BoundsMax;
+	const double Height = Max[2] - Min[2], Length = Max[0] - Min[0];
+	double Wetness = 0.0;
+	if (const UGeoWeatherSubsystem* Weather = World ? World->GetSubsystem<UGeoWeatherSubsystem>() : nullptr) { Wetness = Weather->GetGround().GetWetness(); }
+
+	// Che cosa vuole questo dominio: il tipo di effetto, il punto (nell'attore), se emette adesso, le impostazioni.
+	struct FWant { uint8 Kind; double Point[3]; bool bEmit; int32 Capacity; GeoWorld::Models::FPuffSettings Settings; };
+	TArray<FWant, TInlineAllocator<4>> Wants;
+	if (Record.Kind.Kind == 1 && Record.Kind.Domain == 1)
+	{
+		Wants.Add(FWant{ 0, { Min[0], 0.3 * Max[1], Min[2] + 0.25 * Height }, bEngine, 10, GeoWorld::Models::ExhaustSettings(Visual.ExtentM) });
+		const GeoWorld::Models::FPuffSettings Dust = GeoWorld::Models::DustSettings(GroundSpeed, Visual.ExtentM, Wetness);
+		for (const double Side : { -0.8, 0.8 }) { Wants.Add(FWant{ 1, { Min[0], Side * Max[1], Min[2] }, bAlive && Dust.Rate > 0.0, 14, Dust }); }
+	}
+	else if (Record.Kind.Kind == 1 && Record.Kind.Domain == 2)
+	{
+		const bool bTrail = bEngine && AirSpeed > 80.0 && GeoWorld::Models::ContrailForms(AirC);
+		for (const double Side : { -0.3, 0.3 })
+		{
+			Wants.Add(FWant{ 2, { Min[0] + 0.25 * Length, Side * Max[1], 0.5 * (Min[2] + Max[2]) }, bTrail, 40, GeoWorld::Models::ContrailSettings(Visual.ExtentM) });
+		}
+	}
+	else if (Record.Kind.Kind == 1 && Record.Kind.Domain == 3)
+	{
+		const GeoWorld::Models::FPuffSettings Wake = GeoWorld::Models::WakeSettings(GroundSpeed, Visual.ExtentM);
+		Wants.Add(FWant{ 3, { Min[0], 0.0, Min[2] + 0.1 * Height }, Wake.Rate > 0.0, 24, Wake });
+	}
+	bool bAnyEmit = false;
+	for (const FWant& Want : Wants) { bAnyEmit = bAnyEmit || Want.bEmit; }
+	if (Visual.MotionEffects.Num() == 0)
+	{
+		if (!bAnyEmit) { return; }
+		const uint32 Seed = static_cast<uint32>(GetTypeHash(Record.Key)) ^ 0x5bd1e995u;
+		for (int32 Index = 0; Index < Wants.Num(); ++Index)
+		{
+			FVisual::FEffectVisual& Effect = Visual.MotionEffects.Add_GetRef(CreateEffectVisual(Actor, Wants[Index].Capacity, Seed + static_cast<uint32>(Index)));
+			Effect.Point = Index;
+			Effect.MotionKind = Wants[Index].Kind;
+		}
+	}
+	GeoWorld::Models::FAffine RootToWorld;
+	if (!RootToEcef(Record, Visual, Now, RootToWorld)) { return; }
+	const Core::FEcef RootPoint{ RootToWorld.T[0], RootToWorld.T[1], RootToWorld.T[2] };
+	const Core::FEcef Up = EntityGeodeticUp(RootPoint);
+	const Core::FEcef Wind = EntityReferenceWind(World, RootPoint);
+	const double UpArray[3] = { Up.X, Up.Y, Up.Z }, WindArray[3] = { Wind.X, Wind.Y, Wind.Z };
+	bool bAnyAlive = false;
+	for (FVisual::FEffectVisual& Effect : Visual.MotionEffects)
+	{
+		if (!Wants.IsValidIndex(Effect.Point)) { continue; }
+		const FWant& Want = Wants[Effect.Point];
+		double Source[3];
+		RootToWorld.ApplyPoint(Want.Point, Source);
+		bAnyAlive = StepEffectVisual(Effect, Want.Settings, Source, UpArray, WindArray, DeltaSeconds, Want.bEmit, 1.0) || bAnyAlive;
+	}
+	if (!bAnyAlive && !bAnyEmit) { Clear(); }
 }
 
 void UGeoEntitySubsystem::SpawnDebris(const FEntityRecord& Record, FVisual& Visual, double Now)
@@ -3319,5 +3541,198 @@ bool UGeoEntitySubsystem::DescribeEntityDamage(const FString& Who, TArray<FStrin
 			Model.bFromDescriptor ? TEXT(" (dal descrittore)") : TEXT(" (di serie)")));
 		for (const std::string& Warning : Model.Warnings) { OutLines.Add(TEXT("  avviso: ") + ToFString(Warning)); }
 	}
+	return true;
+}
+
+// ============================================================================
+//  Le luci e la visibilita' da lontano (docs/modelli-design.md, sezione 18)
+// ============================================================================
+
+void UGeoEntitySubsystem::UpdateLights(double Now)
+{
+	UWorld* World = GetWorld();
+	const UGeoreferenceSubsystem* Georeference = World ? World->GetSubsystem<UGeoreferenceSubsystem>() : nullptr;
+	FVector Camera = FVector::ZeroVector;
+	if (!Georeference || !Georeference->GetActiveViewLocation(Camera)) { return; }
+	// Il campo visivo verticale e le righe dello schermo: quelli del Play, se c'e' (se no 60 gradi su 1080).
+	double FovDeg = 60.0, ViewportPx = 1080.0;
+	double HorizontalFov = 90.0;
+	bool bHaveCamera = false;
+	if (APlayerController* Controller = World->GetFirstPlayerController())
+	{
+		if (Controller->PlayerCameraManager) { HorizontalFov = Controller->PlayerCameraManager->GetFOVAngle(); bHaveCamera = true; }
+	}
+	if (GEngine && GEngine->GameViewport && GEngine->GameViewport->Viewport)
+	{
+		const FIntPoint Size = GEngine->GameViewport->Viewport->GetSizeXY();
+		if (Size.X > 0 && Size.Y > 0)
+		{
+			ViewportPx = Size.Y;
+			if (bHaveCamera)
+			{
+				const double HalfTan = FMath::Tan(FMath::DegreesToRadians(0.5 * HorizontalFov)) * static_cast<double>(Size.Y) / static_cast<double>(Size.X);
+				FovDeg = FMath::RadiansToDegrees(2.0 * FMath::Atan(HalfTan));
+			}
+		}
+	}
+	// La notte: il sole sotto i -3 gradi.
+	bool bNight = false;
+	if (const UGeoSkySubsystem* Sky = World->GetSubsystem<UGeoSkySubsystem>())
+	{
+		bNight = Sky->IsEnabled() && Sky->GetState().bValid && Sky->GetState().Bodies.SunTrue.AltitudeDeg < -3.0;
+	}
+	const double GlowScale = EntityGlowScale(World);
+	const bool bAssets = EnsureEffectAssets();
+	ActiveSpots = 0;
+	for (TPair<FEntityKey, FVisual>& Pair : Visuals)
+	{
+		FVisual& Visual = Pair.Value;
+		AActor* Actor = Visual.Actor.Get();
+		const FEntityRecord* Record = Registry.Find(Pair.Key);
+		if (!Actor || !Record || !bAssets) { continue; }
+		USceneComponent* Root = Actor->GetRootComponent();
+		const double DistanceM = FVector::Dist(Actor->GetActorLocation(), Camera) * Units::UuToMeters;
+
+		// Da lontano: sotto i 3 pixel un puntino del colore della fazione, di 3 pixel.
+		const bool bFar = GeoWorld::Models::ProjectedPixels(Visual.ExtentM, DistanceM, FovDeg, ViewportPx) < 3.0;
+		if (bFar && !Visual.FarDot.IsValid())
+		{
+			UStaticMeshComponent* Dot = NewObject<UStaticMeshComponent>(Actor);
+			Dot->SetMobility(EComponentMobility::Movable);
+			Dot->SetStaticMesh(SphereMesh.Get());
+			Dot->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			Dot->SetCastShadow(false);
+			if (UMaterialInterface* Faction = MaterialFor(Record->Force, Visual.bFallback)) { Dot->SetMaterial(0, Faction); }
+			if (Root) { Dot->SetupAttachment(Root); }
+			Dot->SetRelativeLocation(FVector(0.0, 0.0, 0.5 * (Visual.BoundsMin[2] + Visual.BoundsMax[2])) * Units::MetersToUu);
+			Dot->RegisterComponent();
+			Visual.FarDot = Dot;
+		}
+		if (UStaticMeshComponent* Dot = Visual.FarDot.Get())
+		{
+			if (Dot->IsVisible() != bFar) { Dot->SetVisibility(bFar); }
+			if (bFar) { Dot->SetRelativeScale3D(FVector(GeoWorld::Models::MinimumPixelDiameter(DistanceM, FovDeg, ViewportPx, 3.0))); }
+		}
+
+		// Le luci: che cosa e' acceso (il protocollo, o la notte), e i lampeggi.
+		const GeoWorld::Models::FLightModel* Lights = Visual.Lights.Get();
+		if (!Lights) { continue; }
+		GeoWorld::Models::FLightSwitches LightGroups;
+		if (Record->bAppearanceKnown)
+		{
+			const FEntityAppearance& A = Record->Appearance;
+			LightGroups.bNavigation = A.bNavLights;
+			LightGroups.bAntiCollision = A.bAntiCollision;
+			LightGroups.bLanding = A.bLandingLights;
+			LightGroups.bHead = A.bHeadLights;
+			LightGroups.bTail = A.bTailLights;
+			LightGroups.bBrake = A.bBrakeLights;
+		}
+		else
+		{
+			const FThermalTrack* Track = ThermalTracks.Find(Pair.Key);
+			const double HeightM = Core::EcefToGeodetic(Registry.PoseAt(*Record, Now).Position).HeightM;
+			const bool bLowSlow = Record->Kind.Domain == 2 && HeightM < 1500.0 && (!Track || Track->Inputs.AirSpeed < 90.0);
+			LightGroups = GeoWorld::Models::NightLightSwitches(bNight, bLowSlow);
+		}
+		// Distrutta: buio.
+		const bool bDark = !bEntityLights || CurrentDamageLook(*Record, Now).Level >= GeoWorld::Models::DamageDestroyed;
+		const int32 Count = static_cast<int32>(Lights->Lights.size());
+		for (int32 Index = Visual.LightDots.Num(); Index < Count; ++Index)
+		{
+			// Un puntino per luce, attaccato all'attore (la posizione e' nella radice del modello, in metri).
+			const GeoWorld::Models::FEntityLight& Light = Lights->Lights[static_cast<size_t>(Index)];
+			UStaticMeshComponent* Dot = NewObject<UStaticMeshComponent>(Actor);
+			Dot->SetMobility(EComponentMobility::Movable);
+			Dot->SetStaticMesh(SphereMesh.Get());
+			Dot->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			Dot->SetCastShadow(false);
+			UMaterialInstanceDynamic* Material = UMaterialInstanceDynamic::Create(EffectMaterial.Get(), Actor);
+			Dot->SetMaterial(0, Material);
+			if (Root) { Dot->SetupAttachment(Root); }
+			Dot->SetRelativeLocation(FVector(Light.Position[0], Light.Position[1], Light.Position[2]) * Units::MetersToUu);
+			Dot->SetVisibility(false);
+			Dot->RegisterComponent();
+			Visual.LightDots.Add(Dot);
+			Visual.LightMaterials.Add(Material);
+			Visual.Spots.Add(nullptr);
+		}
+		const double MinimumM = GeoWorld::Models::MinimumPixelDiameter(DistanceM, FovDeg, ViewportPx, 2.5);
+		for (int32 Index = 0; Index < Count && Index < Visual.LightDots.Num(); ++Index)
+		{
+			const GeoWorld::Models::FEntityLight& Light = Lights->Lights[static_cast<size_t>(Index)];
+			const bool bOn = !bDark && GeoWorld::Models::IsLightOn(Light, LightGroups, Now);
+			UStaticMeshComponent* Dot = Visual.LightDots[Index].Get();
+			if (Dot)
+			{
+				if (Dot->IsVisible() != bOn) { Dot->SetVisibility(bOn); }
+				if (bOn)
+				{
+					Dot->SetRelativeScale3D(FVector(FMath::Max(Light.Size, MinimumM)));
+					if (UMaterialInstanceDynamic* Material = Visual.LightMaterials.IsValidIndex(Index) ? Visual.LightMaterials[Index].Get() : nullptr)
+					{
+						const FLinearColor Colour(static_cast<float>(Light.Colour[0]), static_cast<float>(Light.Colour[1]), static_cast<float>(Light.Colour[2]));
+						if (bEffectTranslucent)
+						{
+							Material->SetVectorParameterValue(TEXT("Colour"), Colour);
+							Material->SetScalarParameterValue(TEXT("Opacity"), 1.0f);
+							Material->SetScalarParameterValue(TEXT("Glow"), static_cast<float>(30.0 * GlowScale));
+						}
+						else { Material->SetVectorParameterValue(TEXT("Color"), Colour); }
+					}
+				}
+			}
+			// I fari che illuminano davvero: di notte, vicini, al piu' dodici in tutto.
+			if (!Light.bCastLight) { continue; }
+			const bool bSpot = bOn && bNight && DistanceM < 600.0 && ActiveSpots < 12;
+			USpotLightComponent* Spot = Visual.Spots.IsValidIndex(Index) ? Visual.Spots[Index].Get() : nullptr;
+			if (bSpot && !Spot)
+			{
+				const bool bLanding = Light.Kind == GeoWorld::Models::ELightKind::Landing;
+				Spot = NewObject<USpotLightComponent>(Actor);
+				Spot->SetMobility(EComponentMobility::Movable);
+				if (Root) { Spot->SetupAttachment(Root); }
+				Spot->SetRelativeLocation(FVector(Light.Position[0], Light.Position[1], Light.Position[2]) * Units::MetersToUu);
+				// In avanti, un poco in giu' (i fari guardano la strada, o la pista).
+				Spot->SetRelativeRotation(FRotator(-4.0, 0.0, 0.0));
+				Spot->SetIntensityUnits(ELightUnits::Candelas);
+				Spot->SetIntensity(bLanding ? 200000.0f : 20000.0f);
+				Spot->SetAttenuationRadius(static_cast<float>((bLanding ? 400.0 : 60.0) * Units::MetersToUu));
+				Spot->SetOuterConeAngle(bLanding ? 20.0f : 35.0f);
+				Spot->SetInnerConeAngle(bLanding ? 10.0f : 20.0f);
+				Spot->SetLightColor(FLinearColor(static_cast<float>(Light.Colour[0]), static_cast<float>(Light.Colour[1]), static_cast<float>(Light.Colour[2])));
+				Spot->SetCastShadows(false);
+				Spot->RegisterComponent();
+				if (Visual.Spots.IsValidIndex(Index)) { Visual.Spots[Index] = Spot; }
+			}
+			if (Spot && Spot->IsVisible() != bSpot) { Spot->SetVisibility(bSpot); }
+			if (bSpot) { ++ActiveSpots; }
+		}
+	}
+}
+
+bool UGeoEntitySubsystem::DescribeEntityLights(const FString& Who, TArray<FString>& OutLines) const
+{
+	FString Label;
+	const FVisual* Visual = FindVisual(Who, Label);
+	if (!Visual || !Visual->Lights.IsValid())
+	{
+		OutLines.Add(FString::Printf(TEXT("'%s': nessuna entita' a schermo con questo nome"), *Who));
+		return false;
+	}
+	const FEntityRecord* Record = nullptr;
+	for (const TPair<FEntityKey, FVisual>& Pair : Visuals) { if (&Pair.Value == Visual) { Record = Registry.Find(Pair.Key); break; } }
+	OutLines.Add(FString::Printf(TEXT("%s: %d luci (%s), le accende %s; %d fari di Unreal accesi in tutto"), *Label, static_cast<int32>(Visual->Lights->Lights.size()),
+		Visual->Lights->bFromDescriptor ? TEXT("dal descrittore") : TEXT("di serie e del modello"),
+		Record && Record->bAppearanceKnown ? TEXT("il protocollo") : TEXT("la notte"), ActiveSpots));
+	for (int32 Index = 0; Index < static_cast<int32>(Visual->Lights->Lights.size()); ++Index)
+	{
+		const GeoWorld::Models::FEntityLight& Light = Visual->Lights->Lights[static_cast<size_t>(Index)];
+		const bool bOn = Visual->LightDots.IsValidIndex(Index) && Visual->LightDots[Index].IsValid() && Visual->LightDots[Index]->IsVisible();
+		OutLines.Add(FString::Printf(TEXT("  %s a %.1f %.1f %.1f m%s%s%s"), UTF8_TO_TCHAR(GeoWorld::Models::LightKindName(Light.Kind)), Light.Position[0], Light.Position[1],
+			Light.Position[2], Light.FlashPeriod > 0.0 ? *FString::Printf(TEXT(", lampeggia ogni %.1f s"), Light.FlashPeriod) : TEXT(""),
+			Light.bCastLight ? TEXT(", illumina") : TEXT(""), bOn ? TEXT(" - ACCESA") : TEXT("")));
+	}
+	for (const std::string& Warning : Visual->Lights->Warnings) { OutLines.Add(TEXT("  avviso: ") + ToFString(Warning)); }
 	return true;
 }

@@ -269,3 +269,13 @@ else()
 	target_compile_options(geodamage_tests PRIVATE -Wall -Wextra -Werror=shadow -O2)
 endif()
 add_test(NAME geodamage COMMAND geodamage_tests)
+
+# --- Modelli, M7: luci, visibilita' da lontano, assetto, effetti del moto -------
+add_executable(geovisibility_tests geovisibility_main.cpp)
+target_include_directories(geovisibility_tests PRIVATE ${GEOENTITIES_DIR}/Public ${GEOCORE_DIR}/Public)
+if (MSVC)
+	target_compile_options(geovisibility_tests PRIVATE /W4)
+else()
+	target_compile_options(geovisibility_tests PRIVATE -Wall -Wextra -Werror=shadow -O2)
+endif()
+add_test(NAME geovisibility COMMAND geovisibility_tests)

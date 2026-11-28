@@ -1,11 +1,11 @@
-# Modelli (M1–M6) — come provare i modelli dai file
+# Modelli (M1–M7) — come provare i modelli dai file
 
-> Le decisioni sono in `docs/modelli-design.md` (le sezioni 12–17 dicono
+> Le decisioni sono in `docs/modelli-design.md` (le sezioni 12–18 dicono
 > cosa c'è); il racconto per chi impara in `docs/manuale/21-modelli.md`.
 > Le sezioni 0–9 sono il primo pezzo (OpenFlight, OBJ), la 10 il secondo (glTF,
 > animazioni, conversione), la 11 il terzo (le articolazioni), la 12 il quarto
 > (la termica), la 13 il quinto (collisioni e interrogazioni), la 14 il sesto
-> (il danno). Prima
+> (il danno), la 15 il settimo (luci, assetto, effetti del moto). Prima
 > serve la Fase 7 funzionante (`docs/fase7-verifica.md`): le entità devono
 > già muoversi come scatole.
 
@@ -874,3 +874,82 @@ se il livello cambia, `AUTO-1: danno leggero (37 kJ)`.
   `"switch": "nome"` (gli switch sono in `geo.Entities.Dof`).
 - **Il carro si annerisce anche dove non dovrebbe** (vetri, luci): l'annerito è
   per tutta l'entità; il materiale per parte viene con le luci (M7).
+
+---
+
+## 15. Il settimo pezzo (M7): luci, visibilità, assetto, effetti del moto
+
+### 15.0 Cosa è già provato qui, senza Unreal
+
+**C++** (`geovisibility_tests`, 22 controlli): le luci di serie di un aereo
+(rossa a sinistra, verde a destra, bianca in coda, anticollisione, flash,
+atterraggio che illumina), di un veicolo, di una nave, di una persona
+(nessuna); l'anticollisione accesa 150 ms ogni secondo; i gruppi; le luci di
+notte quando il protocollo tace; il descrittore; i punti luce del modello;
+un aereo di 15 m a 20 km è 0,7 pixel; il puntino di 3 pixel; il piano per
+quattro punti (in piano, in salita di 14 gradi, la destra più alta con il
+rollio negativo, una buca); la scia sotto i −40; la polvere (non da fermi,
+non sul bagnato), la scia delle navi, la scia di condensazione lunga quasi 2
+km dopo 10 s a 200 m/s.
+
+Quello che **non** è provato: Unreal.
+
+### 15.1 Le luci, di notte
+
+```
+geo.Sky.Time 22                           notte
+geo.Entities.Lights AEREO-1               l'elenco: quali luci, dove, quali sono accese
+geo.Entities.Lights 0                     spente (e 1)
+```
+
+Da guardare (con `geoworld demo-entities`, o un aereo da DIS):
+
+- l'aereo: rossa a sinistra, verde a destra (guardandolo da dietro: rossa a
+  sinistra), bianca in coda; l'anticollisione rossa che lampeggia una volta al
+  secondo sopra e sotto; i flash bianchi alle ali;
+- da lontano le luci restano puntini (non spariscono) e il modello, sotto i
+  3 pixel, diventa un puntino del colore della fazione;
+- le auto vicine (entro 600 m) illuminano la strada con i fari; quelle
+  lontane hanno solo i puntini;
+- di giorno (`geo.Sky.Time 12`) restano accese solo le anticollisioni.
+
+### 15.2 L'assetto
+
+```
+geo.Entities.Attitude 1                   (di serie)
+```
+
+Un'auto appoggiata (CIGI, o una regola con l'appoggio) su una strada in
+salita o in costa: il muso segue la salita, il fianco la costa; `0` torna a
+come era (solo la quota: l'auto resta orizzontale e affonda da una parte).
+Una nave con il vento forte (`geo.Weather.Wind 15 270`): sale e scende e
+rolla con le onde che si vedono.
+
+### 15.3 Gli effetti del moto
+
+```
+geo.Entities.MotionEffects 1              (di serie)
+geo.Weather.Wetness 0                     suolo asciutto: la polvere dietro le auto che corrono
+geo.Weather.Wetness 1                     bagnato: niente polvere
+geo.Weather.Temperature -10               al livello del mare: in quota fa -60, gli aerei veloci lasciano la scia
+```
+
+### 15.4 Le API più a rischio (se non compila)
+
+| Dove | Cosa | Se non c'è |
+|---|---|---|
+| `GeoEntitySubsystem.cpp` | `USpotLightComponent`: `SetIntensityUnits(ELightUnits::Candelas)`, `SetOuterConeAngle`, `SetAttenuationRadius`, `SetCastShadows` | in UE5 ci sono tutti; se le unità mancano, togliere la riga (l'intensità e' allora in "unita' di Unreal") |
+| `GeoEntitySubsystem.cpp` | `APlayerCameraManager::GetFOVAngle`, `UGameViewportClient::Viewport->GetSizeXY` | uso standard (`Camera/PlayerCameraManager.h`, `Engine/GameViewportClient.h`, `UnrealClient.h`) |
+| `GeoEntitySubsystem.cpp` | `FGroundWeather::GetWetness`, `FWaveField::Displacement` | sono nostri (GeoRender) |
+
+### 15.5 Se qualcosa non torna
+
+- **Le luci sono palle grigie illuminate**: manca `M_GeoEffect`
+  (`geo.Imagery.CreateMaterial`).
+- **Rossa e verde scambiate**: il modello guarda all'indietro (correggi la
+  regola con `yaw 180`: la rossa e' a sinistra dell'avanti dell'attore).
+- **Le luci in posti strani** (le ali di un elicottero): sono messe sul
+  contenitore del modello; nel descrittore `"lights"` con le posizioni vere
+  (`geomodel_info` stampa il contenitore di ogni parte).
+- **Un'auto che "trema" in salita**: la tile sotto cambia livello di
+  dettaglio; l'assetto e' smussato, ma un salto grande di quota si vede.

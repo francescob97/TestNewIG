@@ -80,6 +80,77 @@ namespace GeoWorld::Models
 		return S;
 	}
 
+	/** Lo scarico di un motore acceso: sbuffi piccoli, grigio chiaro, quasi trasparenti. */
+	inline FPuffSettings ExhaustSettings(double Scale)
+	{
+		FPuffSettings S;
+		const double L = std::clamp(Scale / 5.0, 0.3, 4.0);
+		S.Rate = 6.0;
+		S.Life = 2.5;
+		S.StartSize = 0.25 * L;
+		S.EndSize = 1.6 * L;
+		S.Rise = 0.6;
+		S.Spread = 0.3;
+		S.Opacity = 0.12;
+		S.Colour[0] = S.Colour[1] = S.Colour[2] = 0.45;
+		return S;
+	}
+
+	/**
+	 * La polvere dietro un mezzo che corre (Speed m/s), meno se il suolo e'
+	 * bagnato (Wetness 0..1): niente sotto i 4 m/s o sul bagnato fradicio.
+	 * Bassa, larga, color terra.
+	 */
+	inline FPuffSettings DustSettings(double Speed, double Scale, double Wetness)
+	{
+		FPuffSettings S;
+		const double Amount = std::clamp((std::fabs(Speed) - 4.0) / 15.0, 0.0, 1.0) * (1.0 - std::clamp(Wetness, 0.0, 1.0));
+		const double L = std::clamp(Scale / 5.0, 0.3, 4.0);
+		S.Rate = 8.0 * Amount;
+		S.Life = 4.0;
+		S.StartSize = 1.0 * L;
+		S.EndSize = 5.0 * L;
+		S.Rise = 0.8;
+		S.Spread = 0.8 * L;
+		S.Opacity = 0.35 * Amount;
+		S.Colour[0] = 0.42; S.Colour[1] = 0.36; S.Colour[2] = 0.27;
+		return S;
+	}
+
+	/** La scia di condensazione: lunga (una vita di 40 s), bianca, che si allarga e non sale. */
+	inline FPuffSettings ContrailSettings(double Scale)
+	{
+		FPuffSettings S;
+		const double L = std::clamp(Scale / 15.0, 0.3, 4.0);
+		S.Rate = 6.0;
+		S.Life = 40.0;
+		S.StartSize = 2.0 * L;
+		S.EndSize = 40.0 * L;
+		S.Rise = 0.0;
+		S.Spread = 0.2;
+		S.Opacity = 0.55;
+		S.Colour[0] = S.Colour[1] = S.Colour[2] = 0.9;
+		return S;
+	}
+
+	/** La scia bianca dietro una nave che va (Speed m/s): schiuma bassa che si allarga. */
+	inline FPuffSettings WakeSettings(double Speed, double Scale)
+	{
+		FPuffSettings S;
+		const double Amount = std::clamp((std::fabs(Speed) - 1.5) / 8.0, 0.0, 1.0);
+		const double L = std::clamp(Scale / 30.0, 0.3, 6.0);
+		S.Rate = 3.0 * Amount;
+		S.Life = 20.0;
+		S.StartSize = 2.0 * L;
+		S.EndSize = 14.0 * L;
+		S.Rise = 0.0;
+		S.Spread = 0.4;
+		S.WindFollow = 0.1;
+		S.Opacity = 0.4 * Amount;
+		S.Colour[0] = 0.85; S.Colour[1] = 0.9; S.Colour[2] = 0.92;
+		return S;
+	}
+
 	/**
 	 * Al piu' Capacity sbuffi vivi: se ritmo x vita e' di piu', il ritmo cala
 	 * e gli sbuffi crescono (meno sbuffi, piu' grandi: la colonna resta

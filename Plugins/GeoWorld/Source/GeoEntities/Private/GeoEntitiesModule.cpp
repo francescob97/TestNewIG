@@ -564,6 +564,53 @@ static FAutoConsoleCommandWithWorldAndArgs GeoEntitiesLosCommand(
 			Where.LatRad / GeoWorld::Core::DegToRad, Where.LonRad / GeoWorld::Core::DegToRad, Where.HeightM), FColor::Yellow);
 	}));
 
+// --- geo.Entities.Lights / Attitude / MotionEffects -------------------------------
+static FAutoConsoleCommandWithWorldAndArgs GeoEntitiesLightsCommand(
+	TEXT("geo.Entities.Lights"),
+	TEXT("geo.Entities.Lights [entita'|0|1] - le luci delle entita' (navigazione, anticollisione, fari, punti luce del modello; le accende il protocollo o la notte): l'elenco di un'entita', o 1/0 per accenderle o spegnerle tutte."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& RawArgs, UWorld* World)
+	{
+		UGeoEntitySubsystem* Entities = GeoEntitiesConsole::Get(World);
+		if (!Entities) { return; }
+		const TArray<FString> Args = GeoWorld::Console::QuotedArgs(RawArgs);
+		if (Args.Num() == 0 || Args[0] == TEXT("0") || Args[0] == TEXT("1"))
+		{
+			const bool bOn = Args.Num() > 0 ? Args[0] == TEXT("1") : !Entities->AreLightsEnabled();
+			Entities->SetLightsEnabled(bOn);
+			GeoEntitiesConsole::Report(bOn ? TEXT("Luci delle entita': accese (come dice il protocollo, o la notte)") : TEXT("Luci delle entita': spente"));
+			return;
+		}
+		TArray<FString> Lines;
+		const bool bOk = Entities->DescribeEntityLights(Args[0], Lines);
+		for (const FString& Line : Lines) { GeoEntitiesConsole::Report(Line, bOk ? FColor::White : FColor::Red); }
+	}));
+
+static FAutoConsoleCommandWithWorldAndArgs GeoEntitiesAttitudeCommand(
+	TEXT("geo.Entities.Attitude"),
+	TEXT("geo.Entities.Attitude [0|1] - l'assetto: chi sta appoggiato segue la pendenza del terreno (quattro punti), le navi beccheggiano e rollano sulle onde."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& RawArgs, UWorld* World)
+	{
+		UGeoEntitySubsystem* Entities = GeoEntitiesConsole::Get(World);
+		if (!Entities) { return; }
+		const TArray<FString> Args = GeoWorld::Console::QuotedArgs(RawArgs);
+		const bool bOn = Args.Num() > 0 ? Args[0] != TEXT("0") : !Entities->IsAttitudeEnabled();
+		Entities->SetAttitudeEnabled(bOn);
+		GeoEntitiesConsole::Report(bOn ? TEXT("Assetto su terreno e onde: acceso") : TEXT("Assetto: spento (solo la quota)"));
+	}));
+
+static FAutoConsoleCommandWithWorldAndArgs GeoEntitiesMotionEffectsCommand(
+	TEXT("geo.Entities.MotionEffects"),
+	TEXT("geo.Entities.MotionEffects [0|1] - gli effetti del moto: lo scarico dei motori, la polvere dietro chi corre (non sul bagnato), le scie di condensazione sotto i -40 gradi, la scia delle navi."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& RawArgs, UWorld* World)
+	{
+		UGeoEntitySubsystem* Entities = GeoEntitiesConsole::Get(World);
+		if (!Entities) { return; }
+		const TArray<FString> Args = GeoWorld::Console::QuotedArgs(RawArgs);
+		const bool bOn = Args.Num() > 0 ? Args[0] != TEXT("0") : !Entities->AreMotionEffectsEnabled();
+		Entities->SetMotionEffectsEnabled(bOn);
+		GeoEntitiesConsole::Report(bOn ? TEXT("Effetti del moto: accesi") : TEXT("Effetti del moto: spenti"));
+	}));
+
 // --- geo.Entities.Damage ----------------------------------------------------------
 static FAutoConsoleCommandWithWorldAndArgs GeoEntitiesDamageCommand(
 	TEXT("geo.Entities.Damage"),

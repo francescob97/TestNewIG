@@ -49,6 +49,7 @@
 #include "Models/Effects.h"
 #include "Models/RigDrive.h"
 #include "Models/Thermal.h"
+#include "Models/Visibility.h"
 #include "Sources/GeoEntitySource.h"
 
 #include "GeoEntitySubsystem.generated.h"
@@ -60,6 +61,7 @@ class UCanvas;
 class UMaterialInstanceDynamic;
 class UMaterialInterface;
 class USceneComponent;
+class USpotLightComponent;
 class UStaticMeshComponent;
 class UStaticMesh;
 struct FGeoLoadedModel;
@@ -216,6 +218,20 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "GeoWorld|Entita")
 	FGeoEntityCollisionSignature OnEntityCollision;
 
+	// --- Luci, visibilita', assetto, effetti del moto (sezione 18) ----------
+
+	/** Le luci delle entita' (navigazione, anticollisione, fari...): accese di serie. */
+	void SetLightsEnabled(bool bInEnabled) { bEntityLights = bInEnabled; }
+	bool AreLightsEnabled() const { return bEntityLights; }
+	/** L'assetto sul terreno (quattro punti) e sulle onde (le navi): acceso di serie. */
+	void SetAttitudeEnabled(bool bInEnabled) { bGroundAttitude = bInEnabled; }
+	bool IsAttitudeEnabled() const { return bGroundAttitude; }
+	/** Scarico, polvere, scie di condensazione, scie delle navi: accesi di serie. */
+	void SetMotionEffectsEnabled(bool bInEnabled) { bMotionEffects = bInEnabled; }
+	bool AreMotionEffectsEnabled() const { return bMotionEffects; }
+	/** Le luci di un'entita' e quali sono accese adesso. */
+	bool DescribeEntityLights(const FString& Who, TArray<FString>& OutLines) const;
+
 	// --- Il danno (docs/modelli-design.md, sezione 17) -----------------------
 
 	/** Il livello di danno di un'entita' a mano: 0 intatto .. 3 distrutto; -1 la ripara (reset). */
@@ -336,10 +352,29 @@ private:
 			GeoWorld::Models::FPuffEmitter Emitter;
 			int32 Point = 0;
 			bool bFire = false;
+			/** Per gli effetti del moto: 0 scarico, 1 polvere, 2 scia di condensazione, 3 scia della nave. */
+			uint8 MotionKind = 0;
 			TArray<TWeakObjectPtr<UStaticMeshComponent>> Components;
 			TArray<TWeakObjectPtr<UMaterialInstanceDynamic>> Materials;
 		};
 		TArray<FEffectVisual> Effects;
+		TArray<FEffectVisual> MotionEffects;
+		/** Il contenitore del modello nell'attore (avanti, destra, alto; metri): luci, effetti, assetto. */
+		double BoundsMin[3] = { -1.0, -1.0, 0.0 };
+		double BoundsMax[3] = { 1.0, 1.0, 1.0 };
+		/** Le luci: il modello, un puntino per luce, un faro di Unreal per quelle che illuminano (quando e' vicino). */
+		TSharedPtr<const GeoWorld::Models::FLightModel, ESPMode::ThreadSafe> Lights;
+		TArray<TWeakObjectPtr<UStaticMeshComponent>> LightDots;
+		TArray<TWeakObjectPtr<UMaterialInstanceDynamic>> LightMaterials;
+		TArray<TWeakObjectPtr<USpotLightComponent>> Spots;
+		/** Il puntino da lontano (quando il modello e' piu' piccolo di pochi pixel). */
+		TWeakObjectPtr<UStaticMeshComponent> FarDot;
+		/** L'assetto sul terreno o sulle onde: beccheggio, rollio (gradi) e quota del piano, smussati. */
+		double AttitudePitchDeg = 0.0;
+		double AttitudeRollDeg = 0.0;
+		double AttitudeHeightM = 0.0;
+		double NextAttitude = 0.0;
+		bool bHasAttitude = false;
 		/** Le forme di collisione (del modello da file, o le scatole della tabella). */
 		TSharedPtr<const GeoWorld::Models::FCollisionModel, ESPMode::ThreadSafe> Collision;
 		/** La zona termica di ogni parte, e per quale modello termico e' stata calcolata. */
@@ -399,6 +434,17 @@ private:
 	/** I carichi: quelli che il record (o un comando) vuole, rispetto a quelli fatti. */
 	void SyncStores(AActor* Actor, FVisual& Visual, const GeoWorld::Entities::FEntityRecord& Record);
 	void UpdateStores(FVisual& Visual) const;
+	/** Le luci di ogni entita' a schermo (accese, lampeggi, la dimensione minima in pixel, i fari vicini) e i puntini da lontano. */
+	void UpdateLights(double Now);
+	/** Scarico, polvere, scie: gli sbuffi del moto di un'entita'. */
+	void UpdateMotionEffects(FVisual& Visual, const GeoWorld::Entities::FEntityRecord& Record, double Now, double DeltaSeconds);
+	/** La sfera e il materiale degli sbuffi e delle luci (M_GeoEffect, o quello delle scatole). False se mancano. */
+	bool EnsureEffectAssets();
+	/** Le sfere di un emettitore (sotto l'attore, con la posizione nel mondo). */
+	FVisual::FEffectVisual CreateEffectVisual(AActor* Actor, int32 Capacity, uint32 Seed);
+	/** Un passo di un emettitore e le sue sfere in Unreal. True se ha sbuffi vivi. */
+	bool StepEffectVisual(FVisual::FEffectVisual& Effect, const GeoWorld::Models::FPuffSettings& Settings, const double Source[3], const double Up[3],
+		const double Wind[3], double DeltaSeconds, bool bEmit, double GlowScale);
 	/** Il danno di ogni entita' a schermo, a ogni frame: switch, annerito, parti che volano via, fumo e fuoco; poi i detriti. */
 	void UpdateDamage(double Now, double DeltaSeconds);
 	/** Il danno che si vede di un'entita' adesso (il peggiore fra protocollo e nostro). */
@@ -508,6 +554,11 @@ private:
 	TStrongObjectPtr<UStaticMesh> SphereMesh;
 	TStrongObjectPtr<UMaterialInterface> EffectMaterial;
 	bool bEffectTranslucent = false;
+	/** M7: le luci, l'assetto, gli effetti del moto; quanti fari di Unreal sono accesi. */
+	bool bEntityLights = true;
+	bool bGroundAttitude = true;
+	bool bMotionEffects = true;
+	int32 ActiveSpots = 0;
 	double LastDamageTime = 0.0;
 
 	/** La termica: per entita', i modelli di serie condivisi (per dominio e grandezza), i motori a mano. */
