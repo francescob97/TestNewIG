@@ -4,7 +4,7 @@
 > Non modificarlo a mano: i controlli statici (`CheckSourceDiscipline.sh`, regola 7)
 > dicono quando e' indietro. In Unreal lo stesso elenco lo da' `geo.Help`.
 
-**179 comandi** in 14 gruppi.
+**184 comandi** in 14 gruppi.
 
 ## Come si usano
 
@@ -55,7 +55,7 @@
 - [Gli edifici](#gli-edifici) — `geo.Buildings.*`, 9 comandi
 - [Il cielo](#il-cielo) — `geo.Sky.*`, 18 comandi
 - [La camera di volo](#la-camera-di-volo) — `geo.Fly.*`, 2 comandi
-- [Entities](#entities) — `geo.Entities.*`, 23 comandi
+- [Entities](#entities) — `geo.Entities.*`, 28 comandi
 - [Lights](#lights) — `geo.Lights.*`, 11 comandi
 
 ## Generale
@@ -310,6 +310,11 @@ Solo in Play: velocita' proporzionale alla quota.
 | `geo.Entities.Articulate <entita'> <dis:tipo\|cigi:id\|articolazione\|parte\|reset> [valori...]` | un'articolazione a mano, come se arrivasse da un protocollo (convenzione di DIS: gradi, imbardata a DESTRA; metri). dis:4107 30 = torretta a 30 gradi; cigi:2 e una parte: imbardata beccheggio rollio x y z. Si somma alle regole e sostituisce il protocollo sulla stessa voce; reset toglie tutto. |
 | `geo.Entities.Curve <entita'> <curva> [reverse\|stop] [velocita']` | fa partire una curva del descrittore (il carrello che scende in 8 s; reverse: risale), o la ferma dov'e'. |
 | `geo.Entities.Store <entita'> <stazione> <tipo\|none> \| <entita'> reset` | mette un carico su una stazione (tipo di DIS, es. 2.1.225.1.1: il modello dalla tabella), la vuota (none), o torna ai carichi dei protocolli (reset). Serve un punto di attacco nel descrittore. |
+| `geo.Entities.Collisions [on\|off]` | chi tocca chi: le ultime collisioni fra entita' a schermo (e degli aerei e delle munizioni con il terreno), con la velocita' e l'energia; on/off le accende o le spegne. |
+| `geo.Entities.Shapes [entita'\|0\|1]` | le forme di collisione di un'entita' (scatole, capsule, sfere, per parte), o 1/0 per disegnarle tutte (linee arancioni). |
+| `geo.Entities.HOT [lat lon]` | la quota del terreno disegnato (ellissoidica) in un punto, o sotto la camera (Height Of Terrain, come la chiede CIGI). |
+| `geo.Entities.HAT <entita'>` | quanto un'entita' sta sopra il terreno disegnato (Height Above Terrain), m. |
+| `geo.Entities.LOS <da> <a>` | la linea di vista fra due entita' (o 'camera'): si vedono, o che cosa le separa (il terreno, un'altra entita' con la sua parte) e dove. |
 | `geo.Entities.Thermal [entita'] [soak]` | la termica: senza argomenti il mondo (sole, nuvole) e quante entita'; con un'entita' le sue zone (scafo, motore, scarico...) con le temperature; soak la porta a regime adesso (soak da solo: tutte). |
 | `geo.Entities.ThermalView [0\|1] [min max]` | i falsi colori: ogni parte del colore della temperatura della sua zona, da min (nero) a max (bianco) gradi; default -20 e 120. |
 | `geo.Entities.ThermalSpeed <volte>` | il tempo della termica: 1 come l'orologio, 60 un minuto al secondo (un motore si scalda in pochi secondi), 0 fermo. |
@@ -350,7 +355,7 @@ Non sono di GeoWorld, ma la documentazione li usa spesso.
 | File | Comandi |
 |---|---|
 | `Plugins/GeoWorld/Source/GeoCore/Private/GeoCoreModule.cpp` | 10 |
-| `Plugins/GeoWorld/Source/GeoEntities/Private/GeoEntitiesModule.cpp` | 23 |
+| `Plugins/GeoWorld/Source/GeoEntities/Private/GeoEntitiesModule.cpp` | 28 |
 | `Plugins/GeoWorld/Source/GeoRender/Private/GeoRenderModule.cpp` | 134 |
 | `Plugins/GeoWorld/Source/GeoTiles/Private/GeoTilesModule.cpp` | 10 |
 | `Plugins/GeoWorld/Source/GeoWorldEditor/Private/GeoTerrainMaterialFactory.cpp` | 1 |

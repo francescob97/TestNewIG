@@ -19,6 +19,7 @@
 // =============================================================================
 #include "Entities/EntityRegistry.h"
 #include "Models/Articulation.h"
+#include "Models/Collision.h"
 #include "Models/ModelDescriptor.h"
 #include "Models/ModelLoader.h"
 #include "Models/ModelRig.h"
@@ -563,6 +564,10 @@ static void TestExampleDescriptor(const char* GlbPath, const char* JsonPath)
 	Check(Bound.Warnings.empty() && bAllParts && Bound.AttachPart[0] >= 0, "si aggancia al rig: ogni voce trova la sua parte",
 		Bound.Warnings.empty() ? std::string() : Bound.Warnings[0]);
 	const int32_t Gun = FindPartByName(Rig, "canna");
+	FCollisionModel Collision;
+	const bool bCollision = ParseCollisionSection(Desc.Raw["collision"], Rig, Collision);
+	Check(bCollision && std::fabs(Collision.MassKg - 42000.0) < 1e-9 && Collision.Shapes.size() == 3,
+		"la sezione 'collision': la massa, e senza forme le scatole delle tre parti");
 
 	// Torretta a 90 gradi a destra e canna su di 10: la volata (5, 0, 1.9) gira attorno al perno della torretta
 	// (0, 0, 1.9) e si alza attorno al perno della canna (1, 0, 1.9, scritto nel descrittore).

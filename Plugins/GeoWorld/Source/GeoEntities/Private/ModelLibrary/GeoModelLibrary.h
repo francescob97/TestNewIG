@@ -28,6 +28,7 @@
 #include "Tasks/Task.h"
 #include "UObject/StrongObjectPtr.h"
 
+#include "Models/Collision.h"
 #include "Models/ModelFiles.h"
 #include "Models/ModelRig.h"
 #include "Models/RigDrive.h"
@@ -58,6 +59,8 @@ struct FGeoLoadedModel
 	FString DescriptorSource;
 	/** Le zone termiche del descrittore ("thermal"); vuoto: le entita' usano quelle di serie del loro dominio. */
 	TSharedPtr<const GeoWorld::Models::FThermalModel, ESPMode::ThreadSafe> Thermal;
+	/** Le forme di collisione: dal descrittore ("collision") o le scatole delle parti. */
+	TSharedPtr<const GeoWorld::Models::FCollisionModel, ESPMode::ThreadSafe> Collision;
 	/** Una mesh per parte del rig (vuota se la parte non ha geometria). */
 	TArray<TStrongObjectPtr<UStaticMesh>> PartMeshes;
 	/** Un materiale per materiale del rig. */
@@ -129,6 +132,7 @@ private:
 		TSharedPtr<const GeoWorld::Models::FBoundDescriptor, ESPMode::ThreadSafe> Descriptor;
 		FString DescriptorSource;
 		TSharedPtr<const GeoWorld::Models::FThermalModel, ESPMode::ThreadSafe> Thermal;
+		TSharedPtr<const GeoWorld::Models::FCollisionModel, ESPMode::ThreadSafe> Collision;
 		TArray<FCookedTexture> Textures;
 		TArray<FString> Warnings;
 		double Seconds = 0.0;

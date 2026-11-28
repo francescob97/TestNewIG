@@ -23,6 +23,8 @@ bordi si scurirebbero. Le strade sono così. (12)
 **Antenato** — la tile di un livello più grossolano che contiene una tile data.
 L'antenato di livello `La` di `(L, X, Y)` è `(La, X >> d, Y >> d)` con `d = L − La`. (7)
 
+**Assi separatori (teorema degli)** — due forme convesse non si toccano se e solo se c'è una retta su cui le loro proiezioni non si sovrappongono. Per due scatole bastano 15 rette (le 3 facce di ognuna, i 9 prodotti degli spigoli); quella con la sovrapposizione minima è la normale del contatto. (21)
+
 **Assorbimento e diffusione** — i due coefficienti, per metro e per canale di colore, con cui Single Layer Water colora l'acqua: quanta luce si perde e quanta rimbalza nell'acqua. Il mare assorbe il rosso molto più del blu: per questo l'acqua profonda è blu. (13)
 
 **Attore** (`AActor`) — un oggetto che esiste nella scena di Unreal, con una
@@ -65,6 +67,8 @@ lato. Serve perché una strada larga lungo il bordo compaia anche nella tile acc
 per fare prima. Fa scontrare le funzioni omonime nei namespace anonimi. (1)
 
 **Candela** — l'unita' dell'intensita' di una luce in una direzione: una lampada da I candele illumina con I / d² lux una superficie a d metri. Le luci vere dei lampioni sono in candele. (19)
+
+**Capsula** — un segmento con un raggio: tutti i punti a distanza minore del raggio dal segmento. Una forma di collisione comoda per canne, pali, fusoliere; lunga zero è una sfera. (21)
 
 **Catena (di linee)** — linee di OSM ricucite dove due, e solo due, si toccano con lo stesso stile: una via spezzata in pezzi torna intera, e i lampioni si contano lungo tutta lei. (19)
 
@@ -126,6 +130,8 @@ possano leggere pezzi via rete senza scaricarlo tutto. (7)
 **DEM** (*Digital Elevation Model*) — una griglia di quote del terreno. (3)
 
 **Draco** — una compressione della geometria dei glTF (di Google). Non la leggiamo: un file che la richiede va riesportato senza (Blender lo fa). (21)
+
+**HAT / HOT** — *Height Above Terrain*, quanto un punto sta sopra il terreno; *Height Of Terrain*, la quota del terreno in un punto. Domande che CIGI fa all'IG, sul terreno disegnato. (21)
 
 **Draw call** — una richiesta di disegno dalla CPU alla scheda video. Ogni tile
 oggi ne costa una. (6)
@@ -356,6 +362,8 @@ sua coordinata. (7)
 **Parallasse (della luna)** — la luna vista dalla superficie della Terra sta più in basso che vista dal centro: fino a un grado all'orizzonte. (18)
 
 **Parametro articolato** — in DIS, un valore che muove una parte di un'entità: il tipo è la classe della parte (un multiplo di 32: 4096 la torretta, 4416 il cannone) più la metrica (11 azimut, 13 elevazione, 15 rotazione, 5/7/9 gli spostamenti; il numero pari dopo è la velocità). Il tipo "attached part" dice invece che cosa porta una stazione. (21)
+
+**Linea di vista (LOS)** — due punti si vedono se il segmento fra loro non colpisce niente (il terreno, un'altra entità). `geo.Entities.LOS`. (21)
 
 **PBR** (*physically based rendering*) — descrivere un materiale con grandezze fisiche: colore di base, metallo (0..1), rugosità (0..1). È il modello dei materiali di glTF e di Unreal. (21)
 
@@ -696,6 +704,7 @@ il primo comando da provare quando non si vede niente. (6)
 | `Public/Models/ModelRig.h` | il rig: assi dell'attore, parti, DOF, parti animate, switch, LOD, animazioni (puro) |
 | `Public/Models/Articulation.h`, `ModelDescriptor.h`, `RigDrive.h` | le articolazioni: convenzioni, curve, sequenze, catenaria; il descrittore del modello; chi muove le parti a ogni frame (puri) |
 | `Public/Models/Thermal.h` | la termica: zone, sole, cielo, convezione, Eulero implicito, zone di serie, falsi colori (puro) |
+| `Public/Models/Collision.h`, `Public/Entities/TerrainQuery.h` | le collisioni: scatole e capsule, assi separatori, segmenti, griglia, eventi; il terreno: HAT, segmenti, normale (puri) |
 | `Private/ModelLibrary/GeoModelLibrary.cpp` | i modelli letti su un thread di lavoro, mesh, texture e materiali sul game thread |
 | `Public/Entities/SharedMemoryFormat.h` | il formato della memoria condivisa e il seqlock (puro) |
 | `Public/Sources/GeoEntitySource.h` | l'interfaccia di una sorgente, la coda MPSC |
@@ -707,7 +716,7 @@ il primo comando da provare quando non si vede niente. (6)
 
 | File | Contenuto |
 |---|---|
-| `Tools/StandaloneTests/*` | i sedici eseguibili di test senza Unreal |
+| `Tools/StandaloneTests/*` | i diciassette eseguibili di test senza Unreal |
 | `Tools/StandaloneTests/make_blender_tank.py` | il carro della fixture `blender_tank.glb`, fatto con Blender |
 | `Tools/StandaloneTests/geomodel_info.cpp` | `geomodel_info`: cosa c'è dentro un modello (`.flt`, `.obj`, `.gltf`, `.glb`), senza Unreal |
 | `Tools/StandaloneTests/HlslShim.h` | quel tanto di HLSL che serve a compilare come C++ gli shader di nuvole, suolo, alberi, edifici e cielo |

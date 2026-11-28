@@ -8,6 +8,7 @@
 #include "GeoConsoleArgs.h"
 #include "GeoEntitySubsystem.h"
 #include "GeoPositionHudSubsystem.h"
+#include "Geo/Ellipsoid.h"
 
 #include "Engine/Engine.h"
 #include "Engine/World.h"
@@ -439,6 +440,128 @@ static FAutoConsoleCommandWithWorldAndArgs GeoEntitiesStoreCommand(
 		const bool bOk = bReset ? Entities->SetEntityStore(Args[0], 0, TEXT("reset"), Message)
 			: Entities->SetEntityStore(Args[0], FCString::Atoi(*Args[1]), Args[2], Message);
 		GeoEntitiesConsole::Report(Message, bOk ? FColor::Cyan : FColor::Red);
+	}));
+
+// --- geo.Entities.Collisions ------------------------------------------------------
+static FAutoConsoleCommandWithWorldAndArgs GeoEntitiesCollisionsCommand(
+	TEXT("geo.Entities.Collisions"),
+	TEXT("geo.Entities.Collisions [on|off] - chi tocca chi: le ultime collisioni fra entita' a schermo (e degli aerei e delle munizioni con il terreno), con la velocita' e l'energia; on/off le accende o le spegne."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& RawArgs, UWorld* World)
+	{
+		UGeoEntitySubsystem* Entities = GeoEntitiesConsole::Get(World);
+		if (!Entities) { return; }
+		const TArray<FString> Args = GeoWorld::Console::QuotedArgs(RawArgs);
+		if (Args.Num() > 0) { Entities->SetCollisionsEnabled(!Args[0].Equals(TEXT("off"), ESearchCase::IgnoreCase) && Args[0] != TEXT("0")); }
+		for (const FString& Line : Entities->DescribeCollisions(20)) { GeoEntitiesConsole::Report(Line, FColor::White); }
+	}));
+
+// --- geo.Entities.Shapes ----------------------------------------------------------
+static FAutoConsoleCommandWithWorldAndArgs GeoEntitiesShapesCommand(
+	TEXT("geo.Entities.Shapes"),
+	TEXT("geo.Entities.Shapes [entita'|0|1] - le forme di collisione di un'entita' (scatole, capsule, sfere, per parte), o 1/0 per disegnarle tutte (linee arancioni)."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& RawArgs, UWorld* World)
+	{
+		UGeoEntitySubsystem* Entities = GeoEntitiesConsole::Get(World);
+		if (!Entities) { return; }
+		const TArray<FString> Args = GeoWorld::Console::QuotedArgs(RawArgs);
+		if (Args.Num() == 0 || Args[0] == TEXT("0") || Args[0] == TEXT("1"))
+		{
+			const bool bShow = Args.Num() > 0 ? Args[0] == TEXT("1") : !Entities->AreShapesVisible();
+			Entities->SetShapesVisible(bShow);
+			GeoEntitiesConsole::Report(bShow ? TEXT("Forme di collisione: disegnate") : TEXT("Forme di collisione: nascoste"));
+			return;
+		}
+		TArray<FString> Lines;
+		const bool bOk = Entities->DescribeEntityShapes(Args[0], Lines);
+		for (const FString& Line : Lines) { GeoEntitiesConsole::Report(Line, bOk ? FColor::White : FColor::Red); }
+	}));
+
+// --- geo.Entities.HOT / HAT -------------------------------------------------------
+static FAutoConsoleCommandWithWorldAndArgs GeoEntitiesHotCommand(
+	TEXT("geo.Entities.HOT"),
+	TEXT("geo.Entities.HOT [lat lon] - la quota del terreno disegnato (ellissoidica) in un punto, o sotto la camera (Height Of Terrain, come la chiede CIGI)."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& RawArgs, UWorld* World)
+	{
+		UGeoEntitySubsystem* Entities = GeoEntitiesConsole::Get(World);
+		if (!Entities) { return; }
+		const TArray<FString> Args = GeoWorld::Console::QuotedArgs(RawArgs);
+		double LatDeg = 0.0, LonDeg = 0.0;
+		if (Args.Num() >= 2)
+		{
+			LatDeg = FCString::Atod(*Args[0]);
+			LonDeg = FCString::Atod(*Args[1]);
+		}
+		else
+		{
+			GeoWorld::Core::FEcef Camera;
+			TArray<UGeoEntitySubsystem::FEntityKey> Keys;
+			FString Label;
+			if (!Entities->ResolvePoint(TEXT("camera"), Camera, Keys, Label)) { GeoEntitiesConsole::Report(TEXT("Nessuna camera."), FColor::Red); return; }
+			const GeoWorld::Core::FGeodetic Where = GeoWorld::Core::EcefToGeodetic(Camera);
+			LatDeg = Where.LatRad / GeoWorld::Core::DegToRad;
+			LonDeg = Where.LonRad / GeoWorld::Core::DegToRad;
+		}
+		double Height = 0.0;
+		if (Entities->HeightOfTerrain(LatDeg, LonDeg, Height))
+		{
+			GeoEntitiesConsole::Report(FString::Printf(TEXT("Terreno a %.6f %.6f: %.2f m (ellissoidica)"), LatDeg, LonDeg, Height));
+		}
+		else
+		{
+			GeoEntitiesConsole::Report(FString::Printf(TEXT("Terreno a %.6f %.6f: non disegnato (tile non caricata)"), LatDeg, LonDeg), FColor::Yellow);
+		}
+	}));
+
+static FAutoConsoleCommandWithWorldAndArgs GeoEntitiesHatCommand(
+	TEXT("geo.Entities.HAT"),
+	TEXT("geo.Entities.HAT <entita'> - quanto un'entita' sta sopra il terreno disegnato (Height Above Terrain), m."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& RawArgs, UWorld* World)
+	{
+		UGeoEntitySubsystem* Entities = GeoEntitiesConsole::Get(World);
+		if (!Entities) { return; }
+		const TArray<FString> Args = GeoWorld::Console::QuotedArgs(RawArgs);
+		GeoWorld::Core::FEcef Point;
+		TArray<UGeoEntitySubsystem::FEntityKey> Keys;
+		FString Label;
+		if (Args.Num() < 1 || !Entities->ResolvePoint(Args[0], Point, Keys, Label) || Keys.Num() == 0)
+		{
+			GeoEntitiesConsole::Report(TEXT("Uso: geo.Entities.HAT <entita'>"), FColor::Red);
+			return;
+		}
+		double Above = 0.0;
+		if (Entities->HeightAboveTerrain(Keys[0], Above)) { GeoEntitiesConsole::Report(FString::Printf(TEXT("%s: %.2f m sopra il terreno"), *Label, Above)); }
+		else { GeoEntitiesConsole::Report(FString::Printf(TEXT("%s: il terreno sotto non e' disegnato"), *Label), FColor::Yellow); }
+	}));
+
+// --- geo.Entities.LOS -------------------------------------------------------------
+static FAutoConsoleCommandWithWorldAndArgs GeoEntitiesLosCommand(
+	TEXT("geo.Entities.LOS"),
+	TEXT("geo.Entities.LOS <da> <a> - la linea di vista fra due entita' (o 'camera'): si vedono, o che cosa le separa (il terreno, un'altra entita' con la sua parte) e dove."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& RawArgs, UWorld* World)
+	{
+		UGeoEntitySubsystem* Entities = GeoEntitiesConsole::Get(World);
+		if (!Entities) { return; }
+		const TArray<FString> Args = GeoWorld::Console::QuotedArgs(RawArgs);
+		GeoWorld::Core::FEcef From, To;
+		TArray<UGeoEntitySubsystem::FEntityKey> Ignore;
+		FString FromLabel, ToLabel;
+		if (Args.Num() < 2 || !Entities->ResolvePoint(Args[0], From, Ignore, FromLabel) || !Entities->ResolvePoint(Args[1], To, Ignore, ToLabel))
+		{
+			GeoEntitiesConsole::Report(TEXT("Uso: geo.Entities.LOS <entita'|camera> <entita'|camera>"), FColor::Red);
+			return;
+		}
+		UGeoEntitySubsystem::FQueryHit Hit;
+		const double Distance = (To - From).Length();
+		if (!Entities->TraceSegment(From, To, true, true, Ignore, Hit))
+		{
+			GeoEntitiesConsole::Report(FString::Printf(TEXT("%s e %s si vedono (%.0f m)"), *FromLabel, *ToLabel, Distance));
+			return;
+		}
+		const GeoWorld::Core::FGeodetic Where = GeoWorld::Core::EcefToGeodetic(Hit.Point);
+		GeoEntitiesConsole::Report(FString::Printf(TEXT("%s e %s non si vedono: %s%s a %.0f m da %s (di %.0f), a %.5f %.5f quota %.0f m"), *FromLabel, *ToLabel,
+			Hit.bTerrain ? TEXT("il terreno") : *FString::Printf(TEXT("l'entita' %s"), *Hit.Label),
+			Hit.PartName.IsEmpty() ? TEXT("") : *FString::Printf(TEXT(" (parte '%s')"), *Hit.PartName), Hit.DistanceM, *FromLabel, Distance,
+			Where.LatRad / GeoWorld::Core::DegToRad, Where.LonRad / GeoWorld::Core::DegToRad, Where.HeightM), FColor::Yellow);
 	}));
 
 // --- geo.Entities.Thermal ---------------------------------------------------------

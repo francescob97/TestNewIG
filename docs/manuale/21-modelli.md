@@ -6,8 +6,9 @@
 > accendono e si spengono (switch, LOD), le animazioni dei file, e farne
 > attori di Unreal senza fermare il frame; convertire i formati chiusi; e
 > far muovere le parti da fuori: la torretta di DIS, il rotore che gira, il
-> carrello che scende, un cavo, un missile sotto l'ala; e sapere quanto è
-> calda ogni parte, per i sensori IR.
+> carrello che scende, un cavo, un missile sotto l'ala; sapere quanto è
+> calda ogni parte, per i sensori IR; e accorgersi di chi tocca chi, e di
+> che cosa vede chi.
 > Il capitolo di progetto è `docs/modelli-design.md`; come provarlo è in
 > `docs/modelli-verifica.md`.
 
@@ -784,11 +785,76 @@ con l'atmosfera e il rumore.
 
 ---
 
-## 21.15 Che cosa manca
+## 21.15 Collisioni e interrogazioni
+
+In un simulatore distribuito chi muove le entità è l'**host** (DIS, CIGI):
+l'IG le disegna dove gli dicono. Ma l'IG è quello che vede la scena tutta
+insieme: gli si chiede di **accorgersi** (due mezzi che si toccano, un aereo
+nel terreno) e di **rispondere** a delle domande: quanto è alto il terreno
+qui (**HOT**, *Height Of Terrain*), quanto è alto quell'aereo sopra il
+terreno (**HAT**, *Height Above Terrain*), che cosa colpisce questo
+segmento (la **linea di vista**: due cose si vedono se il segmento fra loro
+non colpisce niente).
+
+### Le forme
+
+Le collisioni non si fanno con i triangoli (troppi): ogni parte ha una o più
+forme semplici, **scatole** orientate e **capsule** (un segmento con un
+raggio: una canna, un palo; lunga zero è una sfera). Stanno nel sistema
+della loro parte, quindi la seguono quando si muove. Vengono dal
+descrittore (`"collision"`) o da sole (la scatola della geometria di ogni
+parte).
+
+### Gli assi separatori
+
+Come si sa se due scatole girate si toccano? Il **teorema degli assi
+separatori**: due forme convesse non si toccano se e solo se esiste una retta
+su cui le loro "ombre" (le proiezioni) non si sovrappongono. Per due scatole
+basta provare 15 rette: le 3 direzioni delle facce di ognuna e i 9 prodotti
+vettoriali fra i loro spigoli. Se su tutte le ombre si sovrappongono, si
+toccano; la retta con la sovrapposizione più piccola dà la direzione del
+contatto (la **normale**) e quanto si compenetrano.
+
+Per le capsule si cercano i **punti più vicini** fra i loro segmenti: se sono
+più vicini della somma dei raggi, si toccano.
+
+### Prima chi è vicino a chi
+
+Provare tutte le coppie di 400 entità sono 80 000 test per frame. Prima si
+mette ogni entità in una **griglia** di celle (50 m) con la sfera che la
+contiene: solo chi sta nella stessa cella, con le sfere che si toccano, passa
+ai test veri. È lo stesso "prima grossolano, poi preciso" del quadtree del
+terreno (capitolo 5).
+
+### Il terreno
+
+Un segmento contro il terreno si percorre a passi: a ogni passo si guarda se
+il punto è sopra o sotto il suolo; appena passa sotto, la **bisezione** (si
+dimezza l'intervallo finché è piccolissimo) trova il punto. La normale del
+terreno viene dalle quote attorno (a nord, sud, est, ovest). Il terreno è
+quello **disegnato**: quello su cui stanno le auto e gli alberi.
+
+### Gli eventi
+
+Un urto si dice quando **comincia**: chi, contro chi, dove, la velocità
+lungo la normale e l'energia, `½ μ v²` con la "massa ridotta"
+`μ = m₁ m₂ / (m₁ + m₂)` (contro il terreno, la massa del mezzo). Va nel
+registro, ai Blueprint (`OnEntityCollision`) e, poi, al danno.
+
+### I comandi
+
+- `geo.Entities.Shapes 1`: disegna le forme; `geo.Entities.Shapes <entità>` le
+  elenca;
+- `geo.Entities.Collisions [on|off]`: le ultime collisioni;
+- `geo.Entities.HOT [lat lon]`, `geo.Entities.HAT <entità>`;
+- `geo.Entities.LOS <da> <a>`: si vedono, o che cosa c'è in mezzo.
+
+---
+
+## 21.16 Che cosa manca
 
 La scaletta è nella sezione 11 di `modelli-design.md`:
 
-- **M5**: collisioni e interrogazioni (HAT/HOT, linea di vista);
 - **M6**: il danno;
 - **M7**: luci (i punti luce di OpenFlight e di glTF), assetto su terreno e
   onde, effetti.
@@ -830,3 +896,7 @@ La scaletta è nella sezione 11 di `modelli-design.md`:
   (stabile con ogni passo; il passo infinito è lo stato stazionario), il
   termostato e le zone fisse. Di notte con il sereno un mezzo spento è più
   freddo dell'aria. I **falsi colori** per vederla.
+- Le **collisioni**: scatole e capsule per parte che seguono le parti; gli
+  **assi separatori**; prima la **griglia**, poi i test veri; gli eventi
+  detti una volta, con l'energia. Le **interrogazioni**: HOT, HAT, la linea di
+  vista contro il terreno disegnato e le entità.

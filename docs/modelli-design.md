@@ -342,8 +342,8 @@ dover avere. In ordine di quanto si faranno sentire:
 
 ## 11. La scaletta
 
-Ogni pezzo si verifica prima del successivo; l'ordine si può cambiare. M1,
-M2, M3 e M4 sono fatti: le sezioni 12, 13, 14 e 15 dicono cosa c'è.
+Ogni pezzo si verifica prima del successivo; l'ordine si può cambiare. Da M1
+a M5 sono fatti: le sezioni dalla 12 alla 16 dicono cosa c'è.
 
 | | Pezzo | Si verifica con |
 |---|---|---|
@@ -863,3 +863,98 @@ zona per parte basta per ora; i codici restano nel modello.
 M5: le collisioni e le interrogazioni. Le forme per parte (dal descrittore,
 o le scatole delle parti), il test fra entità, il terreno, gli eventi; la
 quota sotto un punto (HAT/HOT) e la linea di vista, che servono a CIGI.
+
+---
+
+## 16. Il quinto pezzo (M5): collisioni e interrogazioni
+
+### 16.1 Dove sta
+
+| | |
+|---|---|
+| `GeoEntities/Public/Models/Collision.h` | le forme (scatole, capsule; una sfera è una capsula lunga 0) per parte, nel mondo (`PlaceShapes`); i test a coppie (`OverlapBoxBox` con gli assi separatori, `OverlapCapsuleCapsule`, `OverlapBoxCapsule`), il segmento contro una forma (`SegmentShape`), la griglia (`FindPairs`), le forme da sole e dal descrittore (`AutoCollisionShapes`, `ParseCollisionSection`), la massa di serie, l'energia di un urto, gli eventi che si dicono una volta (`FContactTracker`) |
+| `GeoEntities/Public/Entities/TerrainQuery.h` | il terreno: quanto si è sopra (HAT), il segmento che lo colpisce (a passi e bisezione), la normale (differenze finite) |
+| `GeoEntities/Private/ModelLibrary/GeoModelLibrary.cpp` | le forme del modello: dalla sezione `collision` del descrittore o le scatole delle parti |
+| `GeoEntities/Public/GeoEntitySubsystem.h` | le forme di ogni entità a schermo a ogni frame, chi tocca chi (e il terreno per aerei e munizioni), gli eventi (registro, `OnEntityCollision` per i Blueprint); `HeightOfTerrain`, `HeightAboveTerrain`, `TraceSegment`; `geo.Entities.Collisions`, `Shapes`, `HOT`, `HAT`, `LOS` |
+| `Tools/StandaloneTests/geocollision_main.cpp` | 43 test: le forme a coppie (a mano e mille a caso contro la forza bruta), i segmenti, le forme del modello che seguono le parti, la griglia contro la forza bruta, l'energia, gli eventi, il terreno (HAT, il segmento, la normale di un pendio, la collina che toglie la vista) |
+
+### 16.2 Decisioni prese scrivendo
+
+**Accorgersi e dirlo, non rimbalzare.** La dinamica delle entità remote è
+dell'host (DIS, CIGI): l'IG non le sposta mai. Una collisione è un
+**evento**: chi, contro chi (o il terreno), dove, la velocità lungo la
+normale, l'energia. Va nel registro, ai Blueprint (`OnEntityCollision`), e
+andrà al danno (M6) e all'host (CIGI).
+
+**Due forme bastano.** Scatole orientate (quasi tutto: scafi, ali,
+torrette) e capsule (canne, fusoliere, pali; con lunghezza 0 sono sfere).
+Con le capsule e le scatole i test esatti sono semplici e veloci; le mesh
+vere per le collisioni sarebbero lente e non servono a un IG. Le forme
+stanno nel sistema della loro parte e la **seguono** (`PlaceShapes` usa lo
+stato del rig del frame: la torretta girata ha la sua scatola girata).
+
+**Da sole o dal descrittore.** Senza indicazioni, la scatola della geometria
+di ogni parte (che per un aereo con le ali è larga: abbastanza per sapere
+che due aerei si sono toccati, non dove). Il descrittore (`collision`) dà
+forme precise con le coordinate del rig, e la massa; `"auto": true` aggiunge
+anche le scatole delle parti. Le entità senza modello da file usano le
+scatole della tabella dei modelli; quelle con un asset di Unreal la scatola
+del suo contenitore.
+
+**I test.** Scatola contro scatola con il teorema degli **assi separatori**:
+due convessi non si toccano se e solo se c'è un asse su cui le loro
+proiezioni non si sovrappongono; per due scatole basta provarne 15 (le 3
+facce di ognuna e i 9 prodotti degli spigoli). L'asse con la sovrapposizione
+minima è la normale del contatto. Capsula contro capsula: i punti più vicini
+di due segmenti (Ericson). Capsula contro scatola: la distanza dalla scatola
+lungo il segmento è convessa, quindi una ricerca a sezione aurea trova il
+punto più vicino. Mille coppie a caso sono confrontate con la forza bruta
+(una griglia di punti dentro tutte e due): togliendo i 9 assi dei prodotti
+il test se ne accorge.
+
+**Chi è vicino a chi.** Una griglia di celle di 50 m sull'ECEF: ogni entità
+entra nelle celle della sua sfera, e solo le coppie nella stessa cella con
+le sfere che si toccano passano ai test veri. Le entità sono quelle **a
+schermo** (entro il raggio degli attori, con il rig del frame): quelle
+lontane non le disegniamo e l'host le conosce meglio di noi.
+
+**Il terreno.** Un segmento contro la superficie **disegnata** (la stessa
+delle auto appoggiate): a passi più corti delle maglie, poi la bisezione;
+la normale dalle quote attorno. Un dente più stretto del passo può
+sfuggire (il passo è una frazione del segmento, fra 2 e 30 m). Le
+collisioni con il terreno si cercano per gli aerei e le munizioni non
+appoggiati: un'auto sul terreno lo tocca sempre, e non è un urto.
+
+**Gli eventi una volta.** Si dice quando due cose **cominciano** a toccarsi;
+finché restano a contatto, niente; se si staccano e si ritoccano, di nuovo.
+
+**L'energia** è quella che si perde se i due corpi, dopo, vanno insieme lungo
+la normale: ½ μ v², con μ = mA mB / (mA + mB) (il terreno ha massa infinita).
+Le masse vengono dal descrittore o sono di serie (un'auto di 4,5 m 1500 kg,
+scalata con il cubo della grandezza): ordini di grandezza, per il danno.
+
+**Le interrogazioni** (quelle che CIGI chiederà): la quota del terreno in un
+punto (HOT), quanto un'entità sta sopra il terreno (HAT), il primo colpo di
+un segmento contro il terreno e le entità (la linea di vista è "nessun
+colpo"). Le forme di ogni frame restano in memoria: le interrogazioni non le
+rifanno.
+
+**Niente fisica di Unreal sulle entità.** Le tracce di Unreal non colpiscono
+le entità (nessuna collisione sui componenti): le interrogazioni nostre sì,
+e sono quelle che servono (CIGI, la linea di vista, la scelta di
+un'entità). Muovere centinaia di corpi nella scena fisica a ogni frame
+costerebbe senza servire.
+
+### 16.3 Cosa non è provato
+
+Il codice Unreal (non si compila qui). Lo strato puro sì: 43 test, con
+prove di mutazione. I volumi di contenimento di OpenFlight non si leggono
+(le scatole delle parti fanno lo stesso lavoro); gli edifici non sono
+ancora fra le cose che un segmento colpisce (hanno le loro sagome: verranno
+con i sensori).
+
+### 16.4 Il prossimo pezzo
+
+M6: il danno. Gli ingressi (i bit di DIS, i comandi, le collisioni di
+questo pezzo), lo stato per entità e per parte, come si vede (lo switch del
+danno, il materiale bruciato, fumo e fuoco), il calore (la termica di M4).

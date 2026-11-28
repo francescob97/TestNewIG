@@ -9,8 +9,10 @@
 #include "Georeference/GeoreferenceSubsystem.h"
 #include "Entities/EntityFrames.h"
 #include "Entities/SharedMemoryFormat.h"
+#include "Entities/TerrainQuery.h"
 #include "ModelLibrary/GeoModelLibrary.h"
 #include "Models/Articulation.h"
+#include "Models/Collision.h"
 #include "Models/ModelDescriptor.h"
 #include "Models/ModelLoader.h"
 #include "Models/RigDrive.h"
@@ -84,6 +86,22 @@ namespace
 	FString ToFString(const std::string& Text) { return FString(UTF8_TO_TCHAR(Text.c_str())); }
 
 	FVector ToVector(const Core::FEcef& V) { return FVector(V.X, V.Y, V.Z); }
+
+	/** Il nome di un'entita' per i messaggi: il nominativo, o il numero. */
+	FString EntityRecordLabel(const FEntityRecord& Record)
+	{
+		return Record.Label.empty() ? FString::Printf(TEXT("#%llu"), Record.Key.Native) : ToFString(Record.Label);
+	}
+
+	/** Le forme di collisione di scatole (centro e misure nell'attore, metri). */
+	TSharedPtr<const GeoWorld::Models::FCollisionModel, ESPMode::ThreadSafe> EntityBoxCollision(const std::vector<std::array<double, 6>>& Boxes)
+	{
+		return MakeShared<const GeoWorld::Models::FCollisionModel, ESPMode::ThreadSafe>(GeoWorld::Models::BoxCollisionShapes(Boxes));
+	}
+
+	/** Una chiave per le coppie che si toccano (il terreno e' l'ultima). */
+	uint64 EntityContactId(const FEntityKey& Key) { return (static_cast<uint64>(Key.Source) << 56) ^ Key.Native; }
+	constexpr uint64 EntityTerrainContactId = ~0ull;
 
 	/**
 	 * Da una trasformazione del rig (colonne = immagini degli assi) a una
@@ -257,6 +275,8 @@ void UGeoEntitySubsystem::StopAll()
 	ThermalTracks.Empty();
 	CommandedEngine.Empty();
 	CommandedStores.Empty();
+	WorldShapes.Empty();
+	ContactTracker.Clear();
 	bFollowing = false;
 }
 
@@ -378,6 +398,7 @@ void UGeoEntitySubsystem::Tick(float DeltaTime)
 		SelectActors(Now);
 	}
 	UpdateActors(Now);
+	UpdateCollisions(Now);
 	UpdateThermal(Now);
 	UpdateFollow(Now);
 	if (bShowDebugOverlay) { DrawDebug(Now); }
@@ -666,6 +687,7 @@ AActor* UGeoEntitySubsystem::SpawnActorFor(const FEntityRecord& Record, FVisual&
 	if (Visual.FileModel.IsValid() && Visual.FileModel->State == EGeoModelState::Ready && Visual.FileModel->Rig.IsValid())
 	{
 		BuildModelParts(Actor, Root, *Visual.FileModel, Visual);
+		Visual.Collision = Visual.FileModel->Collision;
 		bBuilt = true;
 		// L'animazione della regola ('anim'): in loop, ognuno a un punto diverso del giro (non tutti i radar in fase).
 		const GeoWorld::Models::FModelRig& Rig = *Visual.FileModel->Rig;
@@ -704,6 +726,10 @@ AActor* UGeoEntitySubsystem::SpawnActorFor(const FEntityRecord& Record, FVisual&
 		if (Cached->IsValid())
 		{
 			AddMesh(Cached->Get(), FVector::ZeroVector, FVector::OneVector);
+			// La scatola del suo contenitore: le forme di collisione.
+			const FBoxSphereBounds Bounds = Cached->Get()->GetBounds();
+			const FVector Center = Bounds.Origin * Units::UuToMeters, Size = Bounds.BoxExtent * (2.0 * Units::UuToMeters);
+			Visual.Collision = EntityBoxCollision({ { Center.X, Center.Y, Center.Z, Size.X, Size.Y, Size.Z } });
 			Visual.ExtentM = FMath::Max(1.0, Cached->Get()->GetBounds().SphereRadius * 2.0 * Units::UuToMeters);
 			bBuilt = true;
 		}
@@ -720,6 +746,9 @@ AActor* UGeoEntitySubsystem::SpawnActorFor(const FEntityRecord& Record, FVisual&
 		}
 		FModelSpec Measure;
 		Measure.Parts = Parts;
+		std::vector<std::array<double, 6>> Boxes;
+		for (const FBoxPart& Part : Parts) { Boxes.push_back({ Part.CenterX, Part.CenterY, Part.CenterZ, Part.SizeX, Part.SizeY, Part.SizeZ }); }
+		Visual.Collision = EntityBoxCollision(Boxes);
 		Visual.ExtentM = Measure.Extent();
 	}
 
@@ -2307,5 +2336,386 @@ bool UGeoEntitySubsystem::GetEntityThermal(const FEntityKey& Key, TArray<FString
 		OutTemperatureK.Add(Track->State.TemperatureK[Index]);
 		OutEmissivity.Add(Track->Model->Zones[Index].Emissivity);
 	}
+	return true;
+}
+
+// ============================================================================
+//  Collisioni e interrogazioni (docs/modelli-design.md, sezione 16)
+// ============================================================================
+
+bool UGeoEntitySubsystem::RootToEcef(const FEntityRecord& Record, const FVisual& Visual, double Now, GeoWorld::Models::FAffine& OutRootToWorld) const
+{
+	const FDrawnPose Pose = Registry.PoseAt(Record, Now);
+	Core::FEcef Position = Pose.Position;
+	// Chi sta appoggiato sta sul terreno disegnato, come lo disegna ComputeTransform.
+	if (Record.bClampToGround && Visual.bHasGround)
+	{
+		Core::FGeodetic Where = Core::EcefToGeodetic(Position);
+		Where.HeightM = Visual.GroundM;
+		Position = Core::GeodeticToEcef(Where);
+	}
+	// Gli assi dell'attore nell'ECEF: avanti e destra sono quelli del corpo, l'alto e' il suo -Z (il corpo ha Z in giu').
+	const Core::FEcef Forward = Pose.Orientation.Rotate(Core::FEcef{ 1.0, 0.0, 0.0 });
+	const Core::FEcef Right = Pose.Orientation.Rotate(Core::FEcef{ 0.0, 1.0, 0.0 });
+	const Core::FEcef Up = Pose.Orientation.Rotate(Core::FEcef{ 0.0, 0.0, -1.0 });
+	const double X[3] = { Forward.X, Forward.Y, Forward.Z }, Y[3] = { Right.X, Right.Y, Right.Z }, Z[3] = { Up.X, Up.Y, Up.Z };
+	const double Origin[3] = { Position.X, Position.Y, Position.Z };
+	OutRootToWorld = GeoWorld::Models::FAffine::FromColumns(X, Y, Z, Origin);
+	return true;
+}
+
+double UGeoEntitySubsystem::MassOf(const FEntityRecord& Record, const FVisual* Visual) const
+{
+	if (Visual && Visual->Collision.IsValid() && Visual->Collision->MassKg > 0.0) { return Visual->Collision->MassKg; }
+	return GeoWorld::Models::DefaultMassKg(Record.Kind.Kind, Record.Kind.Domain, Visual ? Visual->ExtentM : 0.0);
+}
+
+void UGeoEntitySubsystem::UpdateCollisions(double Now)
+{
+	// 1. Le forme di questo frame, nel mondo: servono anche alle interrogazioni.
+	WorldShapes.Reset();
+	for (TPair<FEntityKey, FVisual>& Pair : Visuals)
+	{
+		const FVisual& Visual = Pair.Value;
+		const FEntityRecord* Record = Registry.Find(Pair.Key);
+		if (!Record || !Visual.Collision.IsValid() || !Visual.Actor.IsValid()) { continue; }
+		GeoWorld::Models::FAffine RootToWorld;
+		if (!RootToEcef(*Record, Visual, Now, RootToWorld)) { continue; }
+		const bool bRig = Visual.FileModel.IsValid() && Visual.FileModel->Rig.IsValid() && Visual.Parts.Num() > 0;
+		FEntityShapes& Entry = WorldShapes.Add(Pair.Key);
+		Entry.Shapes = GeoWorld::Models::PlaceShapes(*Visual.Collision, bRig ? Visual.FileModel->Rig.Get() : nullptr, bRig ? &Visual.RigState : nullptr, RootToWorld);
+		GeoWorld::Models::BoundingSphere(Entry.Shapes, Entry.Center, Entry.Radius);
+	}
+	if (bShowShapes) { DrawShapes(); }
+	if (!bCollisions)
+	{
+		ContactTracker.Clear();
+		return;
+	}
+
+	// 2. Chi tocca chi: la griglia sulle sfere, poi le forme vere.
+	struct FTouch
+	{
+		FEntityKey A, B;
+		bool bTerrain = false;
+		GeoWorld::Models::FContact Contact;
+		int32 PartA = -1, PartB = -1;
+		std::pair<uint64_t, uint64_t> Id;
+	};
+	std::vector<FTouch> Touches;
+	TArray<FEntityKey> Keys;
+	std::vector<std::array<double, 4>> Spheres;
+	for (const TPair<FEntityKey, FEntityShapes>& Pair : WorldShapes)
+	{
+		Keys.Add(Pair.Key);
+		Spheres.push_back({ Pair.Value.Center[0], Pair.Value.Center[1], Pair.Value.Center[2], Pair.Value.Radius });
+	}
+	for (const std::pair<int32_t, int32_t>& Candidate : GeoWorld::Models::FindPairs(Spheres, 50.0))
+	{
+		FTouch Touch;
+		Touch.A = Keys[Candidate.first];
+		Touch.B = Keys[Candidate.second];
+		int32_t PartA = -1, PartB = -1;
+		if (!GeoWorld::Models::OverlapEntities(WorldShapes[Touch.A].Shapes, WorldShapes[Touch.B].Shapes, Touch.Contact, PartA, PartB)) { continue; }
+		Touch.PartA = PartA;
+		Touch.PartB = PartB;
+		Touch.Id = { EntityContactId(Touch.A), EntityContactId(Touch.B) };
+		Touches.push_back(Touch);
+	}
+	// Il terreno: per gli aerei e le munizioni non appoggiati (un'auto sul terreno lo tocca sempre: non e' un urto).
+	const UWorld* World = GetWorld();
+	const Entities::FGroundSampler Ground = [World](double LatDeg, double LonDeg, double& OutHeight) { return UGeoPositionHudSubsystem::GroundHeightAt(World, LonDeg, LatDeg, OutHeight); };
+	for (const TPair<FEntityKey, FEntityShapes>& Pair : WorldShapes)
+	{
+		const FEntityRecord* Record = Registry.Find(Pair.Key);
+		if (!Record || Record->bClampToGround || !(Record->Kind.Kind == 2 || (Record->Kind.Kind == 1 && Record->Kind.Domain == 2))) { continue; }
+		const Core::FEcef Center{ Pair.Value.Center[0], Pair.Value.Center[1], Pair.Value.Center[2] };
+		double Above = 0.0;
+		if (!Entities::HeightAboveTerrain(Center, Ground, Above) || Above > Pair.Value.Radius + 1.0) { continue; }
+		// Il punto piu' basso sotto il suolo, fra gli spigoli delle scatole e gli estremi delle capsule.
+		double Deepest = 0.0;
+		Core::FEcef DeepestPoint;
+		int32 DeepestPart = -1;
+		for (const GeoWorld::Models::FWorldShape& Shape : Pair.Value.Shapes)
+		{
+			TArray<Core::FEcef, TInlineAllocator<8>> Points;
+			if (Shape.Type == GeoWorld::Models::EShapeType::Box)
+			{
+				for (int32 Corner = 0; Corner < 8; ++Corner)
+				{
+					Core::FEcef P{ Shape.Center[0], Shape.Center[1], Shape.Center[2] };
+					for (int32 Axis = 0; Axis < 3; ++Axis)
+					{
+						const double Sign = (Corner >> Axis) & 1 ? 1.0 : -1.0;
+						P = P + Core::FEcef{ Shape.Axis[Axis][0], Shape.Axis[Axis][1], Shape.Axis[Axis][2] } * (Sign * Shape.Half[Axis]);
+					}
+					Points.Add(P);
+				}
+			}
+			else
+			{
+				for (const double Sign : { -1.0, 1.0 })
+				{
+					Points.Add(Core::FEcef{ Shape.Center[0], Shape.Center[1], Shape.Center[2] }
+						+ Core::FEcef{ Shape.Axis[0][0], Shape.Axis[0][1], Shape.Axis[0][2] } * (Sign * Shape.Half[0]));
+				}
+			}
+			for (const Core::FEcef& P : Points)
+			{
+				double H = 0.0;
+				if (!Entities::HeightAboveTerrain(P, Ground, H)) { continue; }
+				if (Shape.Type == GeoWorld::Models::EShapeType::Capsule) { H -= Shape.Radius; }
+				if (H < Deepest) { Deepest = H; DeepestPoint = P; DeepestPart = Shape.Part; }
+			}
+		}
+		if (Deepest >= 0.0) { continue; }
+		FTouch Touch;
+		Touch.A = Pair.Key;
+		Touch.bTerrain = true;
+		const Core::FGeodetic Where = Core::EcefToGeodetic(DeepestPoint);
+		const Core::FEcef Normal = Entities::TerrainNormal(Where.LatRad, Where.LonRad, Ground, 2.0);
+		for (int32 I = 0; I < 3; ++I) { Touch.Contact.Point[I] = I == 0 ? DeepestPoint.X : (I == 1 ? DeepestPoint.Y : DeepestPoint.Z); }
+		// La normale da A (l'entita') verso B (il terreno): in giu'.
+		Touch.Contact.Normal[0] = -Normal.X;
+		Touch.Contact.Normal[1] = -Normal.Y;
+		Touch.Contact.Normal[2] = -Normal.Z;
+		Touch.Contact.Depth = -Deepest;
+		Touch.PartA = DeepestPart;
+		Touch.Id = { EntityContactId(Pair.Key), EntityTerrainContactId };
+		Touches.push_back(Touch);
+	}
+
+	// 3. Gli eventi: solo i contatti nuovi.
+	std::vector<std::pair<uint64_t, uint64_t>> Ids;
+	for (const FTouch& Touch : Touches) { Ids.push_back(Touch.Id); }
+	const std::vector<std::pair<uint64_t, uint64_t>> Started = ContactTracker.Update(Ids);
+	if (Started.empty()) { return; }
+	const UGeoreferenceSubsystem* Georeference = World ? World->GetSubsystem<UGeoreferenceSubsystem>() : nullptr;
+	for (const FTouch& Touch : Touches)
+	{
+		std::pair<uint64_t, uint64_t> Sorted = Touch.Id;
+		if (Sorted.first > Sorted.second) { std::swap(Sorted.first, Sorted.second); }
+		if (std::find(Started.begin(), Started.end(), Sorted) == Started.end()) { continue; }
+		const FEntityRecord* RecordA = Registry.Find(Touch.A);
+		const FEntityRecord* RecordB = Touch.bTerrain ? nullptr : Registry.Find(Touch.B);
+		if (!RecordA || (!Touch.bTerrain && !RecordB)) { continue; }
+		// La velocita' relativa lungo la normale, e l'energia che si perde (il terreno ha massa infinita).
+		const Core::FEcef VelocityA = Registry.PoseAt(*RecordA, Now).Velocity;
+		const Core::FEcef VelocityB = RecordB ? Registry.PoseAt(*RecordB, Now).Velocity : Core::FEcef{};
+		const Core::FEcef Relative = VelocityA - VelocityB;
+		const double NormalSpeed = FMath::Abs(Relative.X * Touch.Contact.Normal[0] + Relative.Y * Touch.Contact.Normal[1] + Relative.Z * Touch.Contact.Normal[2]);
+		const double MassA = MassOf(*RecordA, Visuals.Find(Touch.A));
+		const double MassB = RecordB ? MassOf(*RecordB, Visuals.Find(Touch.B)) : 0.0;
+		const double Energy = GeoWorld::Models::ImpactEnergyJ(MassA, MassB, NormalSpeed);
+		const FString LabelA = EntityRecordLabel(*RecordA);
+		const FString LabelB = RecordB ? EntityRecordLabel(*RecordB) : FString(TEXT("terreno"));
+		const Core::FEcef Point{ Touch.Contact.Point[0], Touch.Contact.Point[1], Touch.Contact.Point[2] };
+		const Core::FGeodetic Where = Core::EcefToGeodetic(Point);
+		const FString Text = FString::Printf(TEXT("%s contro %s: %.1f m/s, %.0f kJ, a %.5f %.5f quota %.0f m"), *LabelA, *LabelB, NormalSpeed,
+			Energy / 1000.0, Where.LatRad / Core::DegToRad, Where.LonRad / Core::DegToRad, Where.HeightM);
+		RecentCollisions.Insert(Text, 0);
+		if (RecentCollisions.Num() > 50) { RecentCollisions.SetNum(50); }
+		++CollisionCount;
+		UE_LOG(LogGeoWorld, Log, TEXT("[GeoEntities] collisione: %s"), *Text);
+		FVector Location = FVector::ZeroVector;
+		if (Georeference)
+		{
+			const Core::FUnrealPos Unreal = Georeference->GetSnapshot().Georeference.EcefToUnreal(Point);
+			Location = FVector(Unreal.X, Unreal.Y, Unreal.Z);
+		}
+		OnEntityCollision.Broadcast(LabelA, LabelB, Location, static_cast<float>(NormalSpeed), static_cast<float>(Energy));
+	}
+}
+
+void UGeoEntitySubsystem::DrawShapes() const
+{
+	UWorld* World = GetWorld();
+	const UGeoreferenceSubsystem* Georeference = World ? World->GetSubsystem<UGeoreferenceSubsystem>() : nullptr;
+	if (!Georeference) { return; }
+	const FGeoreferenceSnapshot Snapshot = Georeference->GetSnapshot();
+	const auto ToUnreal = [&Snapshot](const Core::FEcef& P)
+	{
+		const Core::FUnrealPos U = Snapshot.Georeference.EcefToUnreal(P);
+		return FVector(U.X, U.Y, U.Z);
+	};
+	for (const TPair<FEntityKey, FEntityShapes>& Pair : WorldShapes)
+	{
+		for (const GeoWorld::Models::FWorldShape& Shape : Pair.Value.Shapes)
+		{
+			const Core::FEcef Center{ Shape.Center[0], Shape.Center[1], Shape.Center[2] };
+			const Core::FEcef Axis[3] = { { Shape.Axis[0][0], Shape.Axis[0][1], Shape.Axis[0][2] }, { Shape.Axis[1][0], Shape.Axis[1][1], Shape.Axis[1][2] },
+				{ Shape.Axis[2][0], Shape.Axis[2][1], Shape.Axis[2][2] } };
+			if (Shape.Type == GeoWorld::Models::EShapeType::Box)
+			{
+				// I 12 spigoli: fra gli 8 vertici che differiscono in un solo segno.
+				FVector Corners[8];
+				for (int32 Corner = 0; Corner < 8; ++Corner)
+				{
+					Core::FEcef P = Center;
+					for (int32 A = 0; A < 3; ++A) { P = P + Axis[A] * (((Corner >> A) & 1 ? 1.0 : -1.0) * Shape.Half[A]); }
+					Corners[Corner] = ToUnreal(P);
+				}
+				for (int32 Corner = 0; Corner < 8; ++Corner)
+				{
+					for (int32 A = 0; A < 3; ++A)
+					{
+						const int32 Other = Corner ^ (1 << A);
+						if (Other > Corner) { DrawDebugLine(World, Corners[Corner], Corners[Other], FColor::Orange, false, -1.0f, 0, 2.0f); }
+					}
+				}
+			}
+			else
+			{
+				const FVector P = ToUnreal(Center - Axis[0] * Shape.Half[0]), Q = ToUnreal(Center + Axis[0] * Shape.Half[0]);
+				const float Radius = static_cast<float>(Shape.Radius * Units::MetersToUu);
+				DrawDebugSphere(World, P, Radius, 12, FColor::Orange, false, -1.0f, 0, 1.5f);
+				if (Shape.Half[0] > 0.0)
+				{
+					DrawDebugSphere(World, Q, Radius, 12, FColor::Orange, false, -1.0f, 0, 1.5f);
+					DrawDebugLine(World, P, Q, FColor::Orange, false, -1.0f, 0, 2.0f);
+				}
+			}
+		}
+	}
+}
+
+bool UGeoEntitySubsystem::HeightOfTerrain(double LatDeg, double LonDeg, double& OutHeightM) const
+{
+	return UGeoPositionHudSubsystem::GroundHeightAt(GetWorld(), LonDeg, LatDeg, OutHeightM);
+}
+
+bool UGeoEntitySubsystem::HeightAboveTerrain(const FEntityKey& Key, double& OutM) const
+{
+	const FEntityRecord* Record = Registry.Find(Key);
+	if (!Record) { return false; }
+	const UWorld* World = GetWorld();
+	const Entities::FGroundSampler Ground = [World](double LatDeg, double LonDeg, double& OutHeight) { return UGeoPositionHudSubsystem::GroundHeightAt(World, LonDeg, LatDeg, OutHeight); };
+	return Entities::HeightAboveTerrain(Registry.PoseAt(*Record, FPlatformTime::Seconds()).Position, Ground, OutM);
+}
+
+bool UGeoEntitySubsystem::TraceSegment(const Core::FEcef& From, const Core::FEcef& To, bool bTerrain, bool bEntities, const TArray<FEntityKey>& Ignore,
+	FQueryHit& OutHit) const
+{
+	bool bHit = false;
+	double BestT = 2.0;
+	const double Length = (To - From).Length();
+	if (bTerrain)
+	{
+		const UWorld* World = GetWorld();
+		const Entities::FGroundSampler Ground = [World](double LatDeg, double LonDeg, double& OutHeight) { return UGeoPositionHudSubsystem::GroundHeightAt(World, LonDeg, LatDeg, OutHeight); };
+		// Un passo piu' corto delle maglie del terreno vicino (e mai piu' di 2000 campioni).
+		Entities::FTerrainHit Terrain;
+		if (Entities::SegmentTerrain(From, To, Ground, FMath::Clamp(Length / 2000.0, 2.0, 30.0), Terrain))
+		{
+			bHit = true;
+			BestT = Terrain.T;
+			OutHit = FQueryHit{};
+			OutHit.bTerrain = true;
+			OutHit.Label = TEXT("terreno");
+			OutHit.Point = Terrain.Point;
+			OutHit.Normal = Terrain.Normal;
+			OutHit.DistanceM = Terrain.DistanceM;
+		}
+	}
+	if (bEntities)
+	{
+		const double P0[3] = { From.X, From.Y, From.Z }, P1[3] = { To.X, To.Y, To.Z };
+		const Core::FEcef Direction = To - From;
+		for (const TPair<FEntityKey, FEntityShapes>& Pair : WorldShapes)
+		{
+			if (Ignore.Contains(Pair.Key)) { continue; }
+			// Prima la sfera: il punto del segmento piu' vicino al centro.
+			const Core::FEcef Center{ Pair.Value.Center[0], Pair.Value.Center[1], Pair.Value.Center[2] };
+			const double Along = Length > 0.0 ? FMath::Clamp((Center - From).Dot(Direction) / (Length * Length), 0.0, 1.0) : 0.0;
+			if ((From + Direction * Along - Center).Length() > Pair.Value.Radius) { continue; }
+			double T = 0.0, Normal[3];
+			int32_t Part = -1;
+			if (!GeoWorld::Models::SegmentEntity(Pair.Value.Shapes, P0, P1, T, Normal, Part) || T >= BestT) { continue; }
+			bHit = true;
+			BestT = T;
+			OutHit = FQueryHit{};
+			OutHit.Entity = Pair.Key;
+			const FEntityRecord* Record = Registry.Find(Pair.Key);
+			OutHit.Label = Record ? EntityRecordLabel(*Record) : FString(TEXT("?"));
+			const FVisual* Visual = Visuals.Find(Pair.Key);
+			if (Visual && Visual->FileModel.IsValid() && Visual->FileModel->Rig.IsValid() && Part >= 0 && static_cast<size_t>(Part) < Visual->FileModel->Rig->Parts.size())
+			{
+				OutHit.PartName = ToFString(Visual->FileModel->Rig->Parts[static_cast<size_t>(Part)].Name);
+			}
+			OutHit.Point = From + Direction * T;
+			OutHit.Normal = Core::FEcef{ Normal[0], Normal[1], Normal[2] };
+			OutHit.DistanceM = Length * T;
+		}
+	}
+	return bHit;
+}
+
+bool UGeoEntitySubsystem::ResolvePoint(const FString& What, Core::FEcef& OutPoint, TArray<FEntityKey>& OutKeys, FString& OutLabel) const
+{
+	if (What.Equals(TEXT("camera"), ESearchCase::IgnoreCase))
+	{
+		UWorld* World = GetWorld();
+		const UGeoreferenceSubsystem* Georeference = World ? World->GetSubsystem<UGeoreferenceSubsystem>() : nullptr;
+		FVector Camera = FVector::ZeroVector;
+		if (!Georeference || !Georeference->GetActiveViewLocation(Camera)) { return false; }
+		OutPoint = Georeference->GetSnapshot().UnrealToEcef(Camera);
+		OutLabel = TEXT("la camera");
+		return true;
+	}
+	FEntityKey Key;
+	if (!FindRecordKey(What, Key, OutLabel)) { return false; }
+	OutKeys.Add(Key);
+	// Il centro delle sue forme se e' a schermo, se no la radice.
+	if (const FEntityShapes* Shapes = WorldShapes.Find(Key))
+	{
+		OutPoint = Core::FEcef{ Shapes->Center[0], Shapes->Center[1], Shapes->Center[2] };
+		return true;
+	}
+	const FEntityRecord* Record = Registry.Find(Key);
+	if (!Record) { return false; }
+	OutPoint = Registry.PoseAt(*Record, FPlatformTime::Seconds()).Position;
+	return true;
+}
+
+TArray<FString> UGeoEntitySubsystem::DescribeCollisions(int32 MaxLines) const
+{
+	TArray<FString> Lines;
+	Lines.Add(FString::Printf(TEXT("Collisioni %s: %lld in tutto, %d contatti adesso, %d entita' con le forme"), bCollisions ? TEXT("accese") : TEXT("spente"),
+		CollisionCount, static_cast<int32>(ContactTracker.Count()), WorldShapes.Num()));
+	for (int32 Index = 0; Index < RecentCollisions.Num() && Index < MaxLines; ++Index) { Lines.Add(TEXT("  ") + RecentCollisions[Index]); }
+	return Lines;
+}
+
+bool UGeoEntitySubsystem::DescribeEntityShapes(const FString& Who, TArray<FString>& OutLines) const
+{
+	FString Label;
+	const FVisual* Visual = FindVisual(Who, Label);
+	if (!Visual || !Visual->Collision.IsValid())
+	{
+		OutLines.Add(FString::Printf(TEXT("'%s': nessuna entita' a schermo con questo nome"), *Who));
+		return false;
+	}
+	const GeoWorld::Models::FCollisionModel& Model = *Visual->Collision;
+	const FEntityRecord* Record = nullptr;
+	for (const TPair<FEntityKey, FVisual>& Pair : Visuals) { if (&Pair.Value == Visual) { Record = Registry.Find(Pair.Key); break; } }
+	OutLines.Add(FString::Printf(TEXT("%s: %d forme (%s), massa %.0f kg%s"), *Label, static_cast<int32>(Model.Shapes.size()),
+		Model.bFromDescriptor ? TEXT("dal descrittore") : TEXT("le scatole delle parti"), Record ? MassOf(*Record, Visual) : Model.MassKg,
+		Model.MassKg > 0.0 ? TEXT(" (dal descrittore)") : TEXT(" (di serie)")));
+	const GeoWorld::Models::FModelRig* Rig = Visual->FileModel.IsValid() && Visual->FileModel->Rig.IsValid() ? Visual->FileModel->Rig.Get() : nullptr;
+	for (const GeoWorld::Models::FCollisionShape& Shape : Model.Shapes)
+	{
+		const FString Part = Rig && Shape.Part >= 0 && static_cast<size_t>(Shape.Part) < Rig->Parts.size() ? ToFString(Rig->Parts[static_cast<size_t>(Shape.Part)].Name) : FString(TEXT("radice"));
+		if (Shape.Type == GeoWorld::Models::EShapeType::Box)
+		{
+			OutLines.Add(FString::Printf(TEXT("  scatola '%s' sulla parte '%s': %.2f x %.2f x %.2f m"), *ToFString(Shape.Name), *Part,
+				2.0 * Shape.Half[0], 2.0 * Shape.Half[1], 2.0 * Shape.Half[2]));
+		}
+		else
+		{
+			OutLines.Add(FString::Printf(TEXT("  %s '%s' sulla parte '%s': raggio %.2f m%s"), Shape.Half[0] > 0.0 ? TEXT("capsula") : TEXT("sfera"),
+				*ToFString(Shape.Name), *Part, Shape.Radius, Shape.Half[0] > 0.0 ? *FString::Printf(TEXT(", lunga %.2f m"), 2.0 * Shape.Half[0]) : TEXT("")));
+		}
+	}
+	for (const std::string& Warning : Model.Warnings) { OutLines.Add(TEXT("  avviso: ") + ToFString(Warning)); }
 	return true;
 }

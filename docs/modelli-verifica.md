@@ -1,10 +1,10 @@
-# Modelli (M1–M4) — come provare i modelli dai file
+# Modelli (M1–M5) — come provare i modelli dai file
 
-> Le decisioni sono in `docs/modelli-design.md` (le sezioni 12–15 dicono
+> Le decisioni sono in `docs/modelli-design.md` (le sezioni 12–16 dicono
 > cosa c'è); il racconto per chi impara in `docs/manuale/21-modelli.md`.
 > Le sezioni 0–9 sono il primo pezzo (OpenFlight, OBJ), la 10 il secondo (glTF,
 > animazioni, conversione), la 11 il terzo (le articolazioni), la 12 il quarto
-> (la termica). Prima
+> (la termica), la 13 il quinto (collisioni e interrogazioni). Prima
 > serve la Fase 7 funzionante (`docs/fase7-verifica.md`): le entità devono
 > già muoversi come scatole.
 
@@ -701,3 +701,89 @@ Se tutto è **grigio illuminato** invece che luminoso: manca `M_GeoEntity`
 - **Un'entità appena apparsa è già calda**: si suppone a regime (sezione 15.2
   di `modelli-design.md`). `geo.Entities.Engine <entità> off` e il tempo
   accelerato per vederla raffreddarsi.
+
+---
+
+## 13. Il quinto pezzo (M5): collisioni e interrogazioni
+
+### 13.0 Cosa è già provato qui, senza Unreal
+
+**C++** (`geocollision_tests`, 43 controlli): due scatole compenetrate di
+20 cm (profondità e normale giuste), staccate, una girata di 45 gradi che
+tocca con lo spigolo; capsule parallele; una sfera contro una scatola (e a
+ruoli scambiati la normale si gira); mille coppie a caso d'accordo con la
+forza bruta; i segmenti contro scatole (anche girate), capsule (fianco e
+calotta), da dentro, troppo corti; le forme del descrittore portate nel
+sistema delle parti, che seguono la torretta quando gira; la griglia che
+trova le stesse coppie della forza bruta su 400 entità; l'energia (due auto
+a 10 m/s 37,5 kJ); gli eventi detti una volta; il terreno: HAT, il segmento
+che lo colpisce a 100 m, la normale di un pendio del 50% (26,6 gradi), la
+collina che toglie la vista a 100 m di quota e non a 1000, il terreno che
+manca (nessun colpo). E in `geoarticulation_tests` la sezione `collision`
+del carro d'esempio.
+
+Quello che **non** è provato: Unreal.
+
+### 13.1 Le forme
+
+```
+geo.Entities.Shapes 1                     disegna le forme di tutte le entita' a schermo (arancione)
+geo.Entities.Shapes AUTO-1                l'elenco: scatole e capsule per parte, la massa
+geo.Entities.Articulate AUTO-1 dis:4107 90   (con il carro di Blender) la scatola della torretta gira con lei
+geo.Entities.Shapes 0
+```
+
+Da guardare: le scatole avvolgono le parti (le scatole della tabella per le
+entità senza modello da file); seguono l'entità senza ritardo (sono rifatte
+a ogni frame, dopo la posizione).
+
+### 13.2 Le collisioni
+
+Con `geoworld demo-entities` (o due entità mandate una contro l'altra):
+
+```
+geo.Entities.Collisions                   le ultime, con velocita' ed energia
+geo.Entities.Collisions off               spente (e on)
+```
+
+Ogni collisione è una riga nel registro (`collisione: AUTO-1 contro
+AUTO-2: 3.2 m/s, 8 kJ, a ...`), e una sola finché le due restano a
+contatto. Un aereo che scende sotto il terreno disegnato: `contro
+terreno`. Nei Blueprint: l'evento **On Entity Collision** del subsystem delle
+entità.
+
+### 13.3 Le interrogazioni
+
+```
+geo.Entities.HOT                          la quota del terreno sotto la camera
+geo.Entities.HOT 45.07 7.68               in un punto
+geo.Entities.HAT AEREO-1                  quanto sta sopra il terreno
+geo.Entities.LOS camera AUTO-1            si vedono? o che cosa c'e' in mezzo
+geo.Entities.LOS AUTO-1 AUTO-2
+```
+
+Da guardare: HOT confrontata con il riquadro della posizione (la quota del
+suolo sotto la camera); la linea di vista bloccata da una collina fra la
+camera e un'auto dall'altra parte, e da un'altra entità in mezzo (con il
+nome della parte, se il modello è da file).
+
+### 13.4 Le API più a rischio (se non compila)
+
+| Dove | Cosa | Se non c'è |
+|---|---|---|
+| `GeoEntitySubsystem.h` | `DECLARE_DYNAMIC_MULTICAST_DELEGATE_FiveParams` con `const FString&` | come `OnLightningStrike` del meteo |
+| `GeoEntitySubsystem.cpp` | `DrawDebugLine`, `DrawDebugSphere` | come le frecce del vento |
+| `GeoEntitySubsystem.cpp` | `UStaticMesh::GetBounds()`, `FBoxSphereBounds::BoxExtent` | uso standard |
+| `GeoEntitySubsystem.cpp` | `TArray<.., TInlineAllocator<8>>` | uso standard |
+
+### 13.5 Se qualcosa non torna
+
+- **Nessuna collisione fra due entità che si compenetrano**: sono a schermo
+  tutte e due? (le collisioni sono solo fra quelle con un attore); hanno le
+  forme? (`geo.Entities.Shapes <entità>`).
+- **Collisioni fra entità vicine che non si toccano**: le scatole delle parti
+  sono larghe (un aereo con le ali è una scatola grande): forme precise nel
+  descrittore (`collision`).
+- **La linea di vista attraversa una collina**: il passo del segmento è più
+  largo del dente (segmenti molto lunghi); o la tile della collina non è
+  caricata (il terreno che manca non blocca).

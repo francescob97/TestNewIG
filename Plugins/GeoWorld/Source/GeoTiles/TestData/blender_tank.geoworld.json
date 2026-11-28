@@ -13,6 +13,7 @@
   "attach_points": [
     { "name": "mitragliatrice", "station": 1, "part": "torretta", "position": [0.2, 0.55, 2.3] }
   ],
+  "collision": { "mass": 42000 },
   "thermal": {
     "zones": [
       { "name": "scafo", "capacity": 2.5e7, "area": 60, "emissivity": 0.92, "absorptance": 0.8, "top": 0.35 },

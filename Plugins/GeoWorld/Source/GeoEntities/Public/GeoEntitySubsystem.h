@@ -44,6 +44,7 @@
 #include "Entities/EntityModels.h"
 #include "Entities/EntityRegistry.h"
 #include "Models/ModelRig.h"
+#include "Models/Collision.h"
 #include "Models/RigDrive.h"
 #include "Models/Thermal.h"
 #include "Sources/GeoEntitySource.h"
@@ -60,6 +61,14 @@ class USceneComponent;
 class UStaticMeshComponent;
 class UStaticMesh;
 struct FGeoLoadedModel;
+
+/**
+ * Due entita' che cominciano a toccarsi, o un'entita' nel terreno (B =
+ * "terreno"): dove (nel mondo di Unreal), a che velocita' lungo la normale,
+ * con che energia. Per i Blueprint (un suono, un effetto, il danno).
+ */
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_FiveParams(FGeoEntityCollisionSignature, const FString&, EntityA, const FString&, EntityB, FVector, WorldLocation,
+	float, RelativeSpeedMs, float, EnergyJ);
 
 USTRUCT()
 struct FGeoEntityStats
@@ -165,6 +174,46 @@ public:
 	/** Vuota se i materiali dei modelli ci sono. */
 	FString GetModelMaterialProblem() const;
 
+	// --- Collisioni e interrogazioni (docs/modelli-design.md, sezione 16) ----
+
+	/** Il colpo di un'interrogazione: il terreno, o un'entita' con la sua parte. */
+	struct FQueryHit
+	{
+		bool bTerrain = false;
+		FEntityKey Entity;
+		FString Label;
+		FString PartName;
+		GeoWorld::Core::FEcef Point;
+		GeoWorld::Core::FEcef Normal;
+		double DistanceM = 0.0;
+	};
+
+	/** La quota del terreno DISEGNATO (ellissoidica, m) in un punto. False se la tile non c'e'. */
+	bool HeightOfTerrain(double LatDeg, double LonDeg, double& OutHeightM) const;
+	/** Quanto un'entita' sta sopra il terreno disegnato (la sua radice), m. */
+	bool HeightAboveTerrain(const FEntityKey& Key, double& OutM) const;
+	/**
+	 * Il primo colpo di un segmento (ECEF) contro il terreno e/o le forme delle
+	 * entita' a schermo (tranne quelle in Ignore). La linea di vista e' "nessun colpo".
+	 */
+	bool TraceSegment(const GeoWorld::Core::FEcef& From, const GeoWorld::Core::FEcef& To, bool bTerrain, bool bEntities,
+		const TArray<FEntityKey>& Ignore, FQueryHit& OutHit) const;
+	/** Un punto per nome: un'entita' (il centro delle sue forme, o la radice) o "camera". */
+	bool ResolvePoint(const FString& What, GeoWorld::Core::FEcef& OutPoint, TArray<FEntityKey>& OutKeys, FString& OutLabel) const;
+	/** Le collisioni fra entita' (e con il terreno per aerei e munizioni): accese di serie. */
+	void SetCollisionsEnabled(bool bInEnabled) { bCollisions = bInEnabled; }
+	bool AreCollisionsEnabled() const { return bCollisions; }
+	/** Le ultime collisioni, la piu' recente per prima. */
+	TArray<FString> DescribeCollisions(int32 MaxLines) const;
+	/** Le forme di collisione di un'entita' a schermo. */
+	bool DescribeEntityShapes(const FString& Who, TArray<FString>& OutLines) const;
+	/** Disegna le forme di collisione (linee di debug, un frame alla volta). */
+	void SetShapesVisible(bool bInVisible) { bShowShapes = bInVisible; }
+	bool AreShapesVisible() const { return bShowShapes; }
+
+	UPROPERTY(BlueprintAssignable, Category = "GeoWorld|Entita")
+	FGeoEntityCollisionSignature OnEntityCollision;
+
 	// --- La termica (docs/modelli-design.md, sezione 15) ---------------------
 
 	/** Le zone termiche di un'entita' (per nome o numero) con le loro temperature, per geo.Entities.Thermal. */
@@ -254,6 +303,8 @@ private:
 			TArray<TWeakObjectPtr<USceneComponent>> Components;
 		};
 		TArray<FStoreVisual> Stores;
+		/** Le forme di collisione (del modello da file, o le scatole della tabella). */
+		TSharedPtr<const GeoWorld::Models::FCollisionModel, ESPMode::ThreadSafe> Collision;
 		/** La zona termica di ogni parte, e per quale modello termico e' stata calcolata. */
 		TArray<int32> PartZones;
 		const void* PartZonesModel = nullptr;
@@ -311,6 +362,13 @@ private:
 	/** I carichi: quelli che il record (o un comando) vuole, rispetto a quelli fatti. */
 	void SyncStores(AActor* Actor, FVisual& Visual, const GeoWorld::Entities::FEntityRecord& Record);
 	void UpdateStores(FVisual& Visual) const;
+	/** Le forme di questo frame nel mondo, poi chi tocca chi (e il terreno), gli eventi, le linee di debug. */
+	void UpdateCollisions(double Now);
+	/** Dalla radice del modello (assi dell'attore, metri) all'ECEF, adesso (con il suolo per chi sta appoggiato). */
+	bool RootToEcef(const GeoWorld::Entities::FEntityRecord& Record, const FVisual& Visual, double Now, GeoWorld::Models::FAffine& OutRootToWorld) const;
+	/** La massa per l'energia degli urti: quella del descrittore, o quella di serie. */
+	double MassOf(const GeoWorld::Entities::FEntityRecord& Record, const FVisual* Visual) const;
+	void DrawShapes() const;
 	/** Un passo della termica di tutte le entita' (una volta al secondo), poi i falsi colori. */
 	void UpdateThermal(double Now);
 	/** Il modello termico di un'entita': quello del descrittore del suo modello, o quello di serie del dominio. */
@@ -367,6 +425,21 @@ private:
 	/** La camera dell'ultima scelta degli attori: la visibilita' delle sequenze fra una scelta e l'altra. */
 	FVector LastCamera = FVector::ZeroVector;
 	bool bHaveLastCamera = false;
+
+	/** Le forme di ogni entita' a schermo in questo frame (ECEF), con la sfera che le contiene. */
+	struct FEntityShapes
+	{
+		std::vector<GeoWorld::Models::FWorldShape> Shapes;
+		double Center[3] = { 0.0, 0.0, 0.0 };
+		double Radius = 0.0;
+	};
+	TMap<FEntityKey, FEntityShapes> WorldShapes;
+	GeoWorld::Models::FContactTracker ContactTracker;
+	bool bCollisions = true;
+	bool bShowShapes = false;
+	/** Le ultime collisioni (testo), e quante in tutto. */
+	TArray<FString> RecentCollisions;
+	int64 CollisionCount = 0;
 
 	/** La termica: per entita', i modelli di serie condivisi (per dominio e grandezza), i motori a mano. */
 	TMap<FEntityKey, FThermalTrack> ThermalTracks;
