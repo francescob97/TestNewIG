@@ -1,9 +1,9 @@
-# Modelli (M1, M2) — come provare i modelli dai file
+# Modelli (M1, M2, M3) — come provare i modelli dai file
 
-> Le decisioni sono in `docs/modelli-design.md` (le sezioni 12 e 13 dicono
-> cosa c'è); il racconto per chi impara in `docs/manuale/21-modelli.md`. Le
-> sezioni 0–9 sono il primo pezzo (OpenFlight, OBJ), la 10 il secondo (glTF,
-> animazioni, conversione). Prima
+> Le decisioni sono in `docs/modelli-design.md` (le sezioni 12, 13 e 14
+> dicono cosa c'è); il racconto per chi impara in `docs/manuale/21-modelli.md`.
+> Le sezioni 0–9 sono il primo pezzo (OpenFlight, OBJ), la 10 il secondo (glTF,
+> animazioni, conversione), la 11 il terzo (le articolazioni). Prima
 > serve la Fase 7 funzionante (`docs/fase7-verifica.md`): le entità devono
 > già muoversi come scatole.
 
@@ -198,8 +198,8 @@ misure, DOF con i limiti, switch, texture trovate e no, avvisi. Poi le regole:
    `geomodel_info` dice. Si scelgono quattro volte al secondo: un cambio
    può arrivare con un quarto di secondo di ritardo;
 5. **Le parti nascoste**: lo switch del danno parte dalla maschera del file
-   (di solito intatto); una sequenza mostra il primo fotogramma (le eliche
-   ferme: le fa girare M3);
+   (di solito intatto); una sequenza gira con i tempi del file (sezione 11:
+   il descrittore la può rallentare o spegnere);
 6. **Il tempo**: `geo.Entities.Models` dice quanto ci ha messo ogni modello
    (`0.35 s`); il frame non deve fermarsi mentre legge (il file si legge su un
    altro thread; sul game thread si fanno le mesh, un modello per frame).
@@ -436,3 +436,150 @@ Il carro di Blender si rifà anche da sé: `blender --background
 - **Una persona ferma in posa**: lo scheletro non si anima (sezione 13.2 di
   `modelli-design.md`).
 
+---
+
+## 11. Il terzo pezzo (M3): le articolazioni
+
+### 11.0 Cosa è già provato qui, senza Unreal
+
+**C++** (`geoarticulation_tests`, 44 controlli):
+
+1. **le convenzioni**: l'imbardata di DIS +90 porta l'avanti a **destra**, il
+   beccheggio +30 lo alza, il rollio +90 abbassa l'ala destra; la stessa
+   imbardata data a un DOF di OpenFlight diventa −90 (a sinistra per
+   OpenFlight è positivo): la canna va a destra lo stesso;
+2. **DOF e parti tenute**: i limiti del DOF tengono anche le articolazioni; un
+   nodo che il descrittore nomina diventa una parte con il perno al centro
+   della sua geometria (o dove dice il descrittore), e il suo moto si somma
+   alla madre;
+3. **le velocità** (le metriche pari di DIS) si integrano nel tempo; un passo
+   di tempo enorme (una pausa) non fa saltare la parte;
+4. **le regole**: il rotore accelera con il motore (costante di tempo 3 s) e
+   rallenta da spento; la ruota fa un giro in `2πr` metri, al contrario in
+   retromarcia; lo sterzo segue la curva della bicicletta equivalente, nei
+   suoi limiti;
+5. **curve e sequenze**: gradino, lineare, morbida; all'indietro; ferma dov'è;
+   il fotogramma di una sequenza con l'ultimo più lungo, avanti e indietro, i
+   giri finiti;
+6. **la catenaria**: simmetrica, con la freccia giusta (300 m di campata, 8 m
+   di freccia), la lunghezza giusta, estremi a quote diverse, il cavo teso
+   quando è corto;
+7. **attacchi e cavi** che seguono le loro parti;
+8. **il descrittore**: letto (tutte le sezioni), sbagliato (le voci saltate
+   con un avviso, il JSON rotto è un errore), automatico (rotori, eliche,
+   ruote con il loro raggio, torretta, canna);
+9. **il registro**: le articolazioni a pezzi si fondono, quelle complete
+   sostituiscono; un'entità agganciata a un'altra sta 10 m davanti alla madre
+   nei suoi assi e guarda alla sua destra;
+10. **il descrittore d'esempio sul carro di Blender**
+    (`TestData/blender_tank.geoworld.json` con `blender_tank.glb`): si
+    aggancia senza avvisi; DIS 4096 a 90 e 4416 a 10 portano la volata a
+    destra, alzata di 10 gradi attorno agli orecchioni (1 m davanti al centro
+    della torretta); la canna si ferma a 20 gradi; la stazione 1 e il cavo
+    dell'antenna girano con la torretta; il rinculo porta la volata 45 cm
+    indietro.
+
+Quello che **non** è provato: Unreal (la guida a ogni frame, i cavi, i
+carichi), e DIS e CIGI veri (vengono dopo: qui le articolazioni arrivano dai
+comandi).
+
+### 11.1 Prima di Unreal: `geomodel_info`
+
+```bat
+geomodel_info D:\TestNewIG\Plugins\GeoWorld\Source\GeoTiles\TestDatalender_tank.glb
+```
+
+In fondo, **Il descrittore**: il file accanto (`blender_tank.geoworld.json`),
+le articolazioni con la parte che muovono (`(MANCA)` se il nome non c'è),
+la curva, la stazione, il cavo; e nel rig ogni parte con il suo contenitore
+**nella radice** ("nella radice: avanti 1.00..5.00, destra -0.10..0.10, alto
+1.80..2.00": la canna). Sono le coordinate da scrivere nel descrittore per i
+perni e le stazioni. Per i tuoi modelli: se non c'è un descrittore, quello
+**automatico** dice che cosa ha riconosciuto dai nomi; se non riconosce
+niente, il descrittore è "vuoto": niente si muove da solo.
+
+### 11.2 Il carro con il suo descrittore
+
+La regola della sezione 10.2 **senza** `anim 0` (l'animazione del file si
+somma alle articolazioni: per provarle meglio ferma):
+
+```
+1.1.105.81    "D:/TestNewIG/Plugins/GeoWorld/Source/GeoTiles/TestData/blender_tank.glb"
+```
+
+Poi:
+
+```
+geo.Entities.Dof AUTO-1                         in fondo: descrittore (il file), articolazioni, curva, attacco, cavo
+geo.Entities.Articulate AUTO-1 dis:4107 90      torretta (4096 + 11, azimut) a 90: la canna va a DESTRA
+geo.Entities.Articulate AUTO-1 dis:4429 10      canna (4416 + 13, elevazione) su di 10
+geo.Entities.Articulate AUTO-1 dis:4429 35      si ferma a 20 (il limite del descrittore)
+geo.Entities.Articulate AUTO-1 dis:4108 30      la VELOCITA' dell'azimut: la torretta gira a 30 gradi al secondo
+geo.Entities.Articulate AUTO-1 cigi:1 -45       la parte 1 di CIGI (la torretta): 45 a sinistra
+geo.Entities.Articulate AUTO-1 canna 0 5        a mano sulla parte: imbardata 0, beccheggio 5 (si somma)
+geo.Entities.Curve AUTO-1 rinculo               la canna rincula e torna in 0,8 s
+geo.Entities.Articulate AUTO-1 reset            tutto a riposo
+```
+
+Da guardare:
+
+- la torretta gira **attorno al suo centro** e la canna la segue;
+- la canna si alza **attorno agli orecchioni** (il suo attacco alla
+  torretta), non attorno al suo centro: la volata sale, la culatta resta;
+- il **cavo dell'antenna** (un filo scuro dal retro della torretta al retro
+  dello scafo, con un po' di pancia) segue la torretta quando gira, e si
+  allunga e accorcia senza staccarsi;
+- dopo `dis:4108 30` la torretta continua a girare finché non la si ferma
+  (`dis:4108 0`) o `reset`.
+
+### 11.3 Un carico sulla stazione
+
+```
+geo.Entities.Store AUTO-1 1 2.9.105.1.1         sulla stazione 1 (il tetto della torretta) un'entita' 2.9...
+geo.Entities.Dof AUTO-1                         "attacco 'mitragliatrice': stazione 1, parte 'torretta', porta 2.9.105.1.1.0.0"
+geo.Entities.Articulate AUTO-1 dis:4107 90      il carico gira con la torretta
+geo.Entities.Store AUTO-1 1 none                la stazione si vuota
+geo.Entities.Store AUTO-1 reset                 tornano i carichi dei protocolli (nessuno, qui)
+```
+
+Il carico prende il modello dalla tabella come un'entità di quel tipo (senza
+una regola: la forma di serie del dominio, una scatola). Una stazione senza
+punto di attacco nel descrittore lo dice nel registro, una volta.
+
+### 11.4 Rotori, ruote, sequenze dai tuoi modelli
+
+Con un elicottero con un nodo "rotor" (o un descrittore con `"procedural"`):
+il rotore **parte piano** quando l'entità appare (motore acceso di default) e
+arriva ai suoi giri in qualche secondo. Con un veicolo con le ruote: le ruote
+girano quando si muove, ferme quando è fermo, al contrario in retromarcia
+(`geoworld demo-entities` fa muovere le auto). `geo.Entities.Dof <entità>`
+dice per ogni regola i giri di adesso. Una sequenza di OpenFlight (le pale
+sfocate, un lampeggiante) gira con i suoi tempi; nel descrittore
+`"sequences": [{ "name": "...", "enabled": false }]` la spegne.
+
+### 11.5 Le API più a rischio (se non compila)
+
+| Dove | Cosa | Se non c'è |
+|---|---|---|
+| `GeoEntitySubsystem.cpp` | `FQuat::FindBetweenNormals` | `FRotationMatrix::MakeFromZ(Dir).ToQuat()` |
+| `GeoEntitySubsystem.cpp` | `/Engine/BasicShapes/Cylinder.Cylinder` | è nel motore come il cubo; se non si carica, i cavi non si vedono (e nient'altro cambia) |
+| `GeoEntitySubsystem.cpp` | `UMaterialInstanceDynamic::Create(Material, Actor)`, `FLinearColor(FColor)` | uso standard |
+| `GeoEntitySubsystem.cpp` | `TArray::RemoveAll`, `ContainsByPredicate`, `FindByPredicate`, `AddDefaulted_GetRef` | uso standard |
+| `GeoEntitySubsystem.cpp` | `USceneComponent::DestroyComponent` su un componente creato a runtime | uso standard |
+
+### 11.6 Se qualcosa non torna
+
+- **La torretta gira al contrario**: con DIS l'imbardata positiva è a
+  **destra**. Se il modello gira a sinistra con `dis:4107 90`, nel descrittore
+  `"sign": -1` su quell'articolazione (e mandami `geomodel_info`: per un DOF
+  di OpenFlight il segno lo cambiamo noi, non dovrebbe servire).
+- **La canna gira attorno al suo centro**: manca il `"pivot"` nel descrittore
+  (le coordinate degli orecchioni nella radice: `geomodel_info`).
+- **"la parte 'X' non c'è"** in `geo.Entities.Dof` (avviso del descrittore):
+  il nome nel descrittore non è quello del modello. L'avviso elenca le parti;
+  i nomi non badano alle maiuscole.
+- **Una parte nominata non si muove, e il resto sì**: è un nodo senza
+  geometria propria, o la geometria è in un nodo figlio; nomina quello.
+- **Il descrittore non si legge**: un JSON rotto (la virgola dopo l'ultima
+  voce è l'errore più comune) dà un avviso in `geo.Entities.Models` con riga
+  e colonna, e si usa quello automatico.

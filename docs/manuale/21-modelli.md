@@ -4,7 +4,9 @@
 > cartella qualsiasi (OpenFlight, OBJ, glTF), le sue texture, la sua
 > gerarchia, le parti che si muovono (DOF, nodi animati) e quelle che si
 > accendono e si spengono (switch, LOD), le animazioni dei file, e farne
-> attori di Unreal senza fermare il frame; e convertire i formati chiusi.
+> attori di Unreal senza fermare il frame; convertire i formati chiusi; e
+> far muovere le parti da fuori: la torretta di DIS, il rotore che gira, il
+> carrello che scende, un cavo, un missile sotto l'ala.
 > Il capitolo di progetto è `docs/modelli-design.md`; come provarlo è in
 > `docs/modelli-verifica.md`.
 
@@ -561,14 +563,147 @@ di Blender è stato provato con Blender vero.
 
 ---
 
-## 21.13 Che cosa manca
+## 21.13 Le articolazioni: chi muove le parti
+
+Un DOF (21.5) dice **come** una parte si può muovere; non dice **chi** la
+muove, né quando. In un IG le ragioni sono quattro:
+
+| Chi | Esempio |
+|---|---|
+| un **protocollo** | la torretta di un carro che arriva da DIS, i flap di un aereo da CIGI |
+| una **regola** | il rotore che gira quando il motore è acceso, le ruote che rotolano con la velocità |
+| una **curva** | il carrello che scende in 8 secondi, il rinculo della canna |
+| un **comando** | `geo.Entities.Articulate`, per provare a mano |
+
+### Il descrittore
+
+Il file del modello non sa che la sua "torretta" è il parametro 4096 di DIS.
+Lo dice un **descrittore**: un JSON accanto al modello, con lo stesso nome
+(`carro.glb` → `carro.geoworld.json`):
+
+```json
+{
+  "articulations": [
+    { "dis": 4096, "part": "torretta" },
+    { "dis": 4416, "part": "canna", "motion": "pitch", "min": -8, "max": 20, "pivot": [1.0, 0.0, 1.9] }
+  ],
+  "procedural": [ { "part": "rotore", "type": "rotor", "rpm": 280, "when": "engine" } ],
+  "curves": [ { "name": "rinculo", "part": "canna", "motion": "x", "keys": [[0, 0], [0.06, -0.45], [0.8, 0]] } ],
+  "attach_points": [ { "name": "mitragliatrice", "station": 1, "part": "torretta", "position": [0.2, 0.55, 2.3] } ],
+  "cables": [ { "name": "antenna", "from": { "part": "torretta", "position": [-0.9, 0.6, 2.3] },
+                "to": { "part": "root", "position": [-2.9, 0.9, 1.5] }, "sag": 0.15 } ]
+}
+```
+
+Le coordinate sono quelle del **rig**: avanti, destra, alto, in metri.
+`geomodel_info` le stampa per ogni parte ("nella radice: avanti 1.00..5.00,
+...": la canna va da 1 a 5 m davanti al centro): per scrivere un perno non
+serve aprire il modellatore. Senza descrittore se ne fa uno **automatico**
+dai nomi ("rotor", "elica", "ruota", "torretta", "canna"...): un aiuto per
+vedere subito qualcosa che si muove, non una garanzia.
+
+### Due convenzioni di angoli, e una sola parola
+
+OpenFlight, glTF e Blender usano gli angoli **matematici** (21.2, trappola
+3): l'imbardata positiva gira a **sinistra**. DIS, CIGI e i piloti usano la
+**bussola**: l'imbardata positiva gira a **destra**, il beccheggio positivo
+alza il muso, il rollio positivo abbassa l'ala destra. Tutto quello che
+arriva da fuori (protocolli, comandi, descrittore) parla la lingua di DIS; il
+cambio di segno verso un DOF di OpenFlight si fa in **un punto solo**
+(`PoseToDof`). Un test lo fissa: DIS +90 e la canna va a destra, anche se il
+DOF riceve −90.
+
+### Le cause si sommano
+
+Una parte può essere mossa da più ragioni insieme (un rotore che gira e un
+comando che lo inclina): i contributi si **sommano** sulla sua posa (sei
+numeri: tre angoli, tre spostamenti). Poi:
+
+- se la parte è un **DOF**, la posa diventa i valori del DOF, **dentro i suoi
+  limiti** (il modello sa fin dove la torretta può girare);
+- se no (glTF, OBJ: non hanno DOF), il nodo che il descrittore nomina diventa
+  una parte del rig (21.4: "parti solo dove servono", e questa serve) e si
+  muove attorno a un **perno**.
+
+### Il perno
+
+Una torretta gira attorno al suo centro; una canna si alza attorno agli
+**orecchioni**, il suo attacco, dietro. Di default il perno è il centro della
+geometria della parte (giusto per la torretta, sbagliato per la canna); il
+descrittore lo può scrivere (`"pivot"`). Il moto attorno a un perno P è:
+
+```
+sposta P nell'origine · ruota · riporta P al suo posto
+```
+
+ed agisce **dentro** la parte, prima della sua trasformazione: così si somma
+a quello che la parte fa già (la madre che gira, un'animazione del file).
+
+### DIS e CIGI
+
+DIS manda i **parametri articolati**: un tipo e un valore. Il tipo è la
+**classe** della parte (un multiplo di 32: 4096 torretta, 4416 cannone, 3072
+carrello) più la **metrica** (11 azimut, 13 elevazione, 15 rotazione, 5/7/9
+gli spostamenti). Il numero pari dopo una metrica è la sua **velocità**: si
+integra nel tempo (gradi al secondo → gradi). CIGI manda per ogni parte (un
+numero suo) sei valori. Il descrittore dice quale parte del modello risponde.
+
+### Le regole
+
+- **rotore**: insegue i giri voluti con una **costante di tempo** di 3 s:
+  ogni secondo recupera una parte della differenza (`1 − e^(−dt/τ)`), come un
+  motore vero che non scatta;
+- **ruota**: gira di `velocità / raggio` radianti al secondo, con la
+  velocità lungo l'avanti del corpo (in retromarcia al contrario);
+- **sterzo**: la **bicicletta equivalente**: un veicolo che gira con velocità
+  d'imbardata ω a velocità v, con passo L, ha le ruote davanti girate di
+  `atan(L · ω / v)`.
+
+### Curve e sequenze
+
+Le **curve** del descrittore sono come quelle di glTF (21.11), con un valore
+solo: a gradino, lineari, morbide (partono e arrivano piano). Partono con un
+comando, anche all'indietro (il carrello che risale), e restano all'ultimo
+valore. Le **sequenze** di OpenFlight (21.6) ora girano: il fotogramma viene
+dal tempo (durata del giro, ultimo fotogramma più lungo, avanti e indietro,
+numero di giri).
+
+### I cavi: la catenaria
+
+Un filo appeso fra due punti non fa una parabola ma una **catenaria**:
+`z = a · cosh(x / a)`, con `a` = tensione orizzontale / peso al metro. Dati i
+due estremi e la lunghezza (o la **freccia**, quanto scende a metà), `a` si
+trova con qualche passo di **Newton** (un metodo per risolvere un'equazione
+migliorando una stima). In Unreal il filo è una fila di cilindri, rifatta
+quando un estremo si muove: l'antenna del carro segue la torretta.
+
+### I carichi
+
+Un aereo ha delle **stazioni** sotto le ali; DIS dice che cosa porta ognuna
+(un tipo di entità), il descrittore dice dove sta (`attach_points`). Il
+carico prende il modello dalla tabella **come un'entità di quel tipo**, e
+segue il suo punto di attacco. Quando il missile parte, DIS lo toglie dalla
+stazione e crea un'entità nuova che vola: lo **stacco** lo fa il protocollo.
+
+### In Unreal
+
+A ogni frame, dopo la posizione dell'attore: le cause → lo stato del rig →
+le trasformazioni delle parti → i cavi → i carichi. I comandi:
+
+- `geo.Entities.Dof <entità>`: in fondo, il descrittore (articolazioni,
+  regole con i giri di adesso, curve, attacchi, cavi, avvisi);
+- `geo.Entities.Articulate <entità> dis:4107 90`: la torretta a 90 gradi a
+  destra (4096 + 11); `cigi:2 ...`, il nome di un'articolazione, o il nome di
+  una parte (sei valori); `reset`;
+- `geo.Entities.Curve <entità> rinculo [reverse|stop] [velocità]`;
+- `geo.Entities.Store <entità> 1 2.9.105.1.1`, `none`, `reset`.
+
+---
+
+## 21.14 Che cosa manca
 
 La scaletta è nella sezione 11 di `modelli-design.md`:
 
-- **M3**: le articolazioni: i parametri articolati di DIS e CIGI legati ai
-  DOF e ai nodi (con il segno degli angoli), le curve nostre, le regole
-  procedurali (rotori, ruote, eliche), le sequenze di OpenFlight che girano,
-  i cavi a catenaria, i carichi che si staccano;
 - **M4**: la **termica**, per i sensori IR: zone a parametri concentrati,
   sole, cielo, vento, motori;
 - **M5**: collisioni e interrogazioni (HAT/HOT, linea di vista);
@@ -600,3 +735,11 @@ La scaletta è nella sezione 11 di `modelli-design.md`:
   (DOF, pose, switch) per entità.
 - I formati chiusi si **convertono** una volta, con gli strumenti di chi li
   ha fatti.
+- Il **descrittore** (`<modello>.geoworld.json`) dice chi muove le parti:
+  DIS (classe + metrica), CIGI, regole (rotori, ruote, sterzo), curve,
+  sequenze, stazioni, cavi. Senza, uno automatico dai nomi.
+- Da fuori si parla **DIS** (imbardata a destra); verso OpenFlight il segno si
+  cambia in un punto solo. Le cause si **sommano**; un DOF tiene i suoi
+  limiti, un nodo qualsiasi si muove attorno al suo **perno**.
+- I cavi sono **catenarie**; i carichi seguono la loro stazione, e li stacca il
+  protocollo.

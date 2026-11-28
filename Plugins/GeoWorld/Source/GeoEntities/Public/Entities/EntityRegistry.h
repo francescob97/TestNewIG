@@ -25,6 +25,7 @@
 
 #include "Entities/DeadReckoning.h"
 #include "Entities/EntityFrames.h"
+#include "Models/ModelDescriptor.h"
 
 namespace GeoWorld::Entities
 {
@@ -41,6 +42,49 @@ namespace GeoWorld::Entities
 		default: return "altro";
 		}
 	}
+
+	/**
+	 * Come appare un'entita' (DIS: i bit di aspetto dell'Entity State; CIGI:
+	 * i comandi di componente). Lo usano il danno (M6), le luci e gli effetti
+	 * (M7), la termica (M4), le regole procedurali (il rotore gira a motore
+	 * acceso).
+	 */
+	struct FEntityAppearance
+	{
+		/** 0 nessuno, 1 leggero, 2 medio, 3 distrutto. */
+		uint8_t Damage = 0;
+		bool bSmoke = false;
+		bool bFlames = false;
+		bool bEngineOn = true;
+		bool bNavLights = false;
+		bool bLandingLights = false;
+		bool bAntiCollision = false;
+		bool bHeadLights = false;
+		bool bTailLights = false;
+		bool bBrakeLights = false;
+		bool bFrozen = false;
+	};
+
+	/** Un carico su una stazione (DIS: i parametri "attached part"): la stazione e il tipo del carico. */
+	struct FAttachedStore
+	{
+		uint32_t Station = 0;
+		FEntityKind Kind;
+	};
+
+	/**
+	 * Un'entita' agganciata a un'altra (CIGI: Entity Control con Attach State
+	 * e Parent ID): la sua posa e' relativa a quella della madre, negli assi
+	 * del CORPO della madre (X avanti, Y destra, Z giu', metri) e con gli
+	 * angoli di Eulero 3-2-1 (radianti) rispetto al corpo della madre.
+	 */
+	struct FAttachment
+	{
+		bool bAttached = false;
+		FEntityKey Parent;
+		FEcef Offset;
+		FEuler Relative;
+	};
 
 	/** Un messaggio di un adattatore: gia' tradotto nella forma canonica. */
 	struct FEntityUpdate
@@ -66,6 +110,23 @@ namespace GeoWorld::Entities
 		bool bRemove = false;
 		/** Quando e' arrivato, nel tempo NOSTRO (secondi monotòni). */
 		double ReceivedSeconds = 0.0;
+
+		/**
+		 * False: il messaggio NON porta lo stato (posizione, assetto), solo altro
+		 * (le articolazioni di un pacchetto CIGI a parte, l'aspetto). Vale solo
+		 * per un'entita' che il registro conosce gia'.
+		 */
+		bool bHasState = true;
+		/** Le articolazioni (gradi e metri, convenzione di DIS). Complete: sostituiscono tutte quelle di prima (DIS); se no si aggiornano una a una (CIGI). */
+		std::vector<Models::FArticulationValue> Articulations;
+		bool bArticulationsComplete = false;
+		/** I carichi sulle stazioni (se bHasStores: sostituiscono quelli di prima). */
+		std::vector<FAttachedStore> Stores;
+		bool bHasStores = false;
+		FEntityAppearance Appearance;
+		bool bHasAppearance = false;
+		FAttachment Attach;
+		bool bHasAttach = false;
 	};
 
 	/** Un'entita' nel registro. */
@@ -83,6 +144,10 @@ namespace GeoWorld::Entities
 		uint64_t Updates = 0;
 		/** Messaggi scartati perche' piu' vecchi dell'ultimo (arrivati in disordine). */
 		uint64_t Late = 0;
+		std::vector<Models::FArticulationValue> Articulations;
+		std::vector<FAttachedStore> Stores;
+		FEntityAppearance Appearance;
+		FAttachment Attach;
 	};
 
 	enum class EApplyResult : uint8_t { Created, Updated, Removed, Ignored };
@@ -104,6 +169,15 @@ namespace GeoWorld::Entities
 			if (Update.bRemove)
 			{
 				return Records.erase(Update.Key) > 0 ? EApplyResult::Removed : EApplyResult::Ignored;
+			}
+			if (!Update.bHasState)
+			{
+				// Solo il resto (articolazioni, aspetto, carichi, aggancio): per chi c'e' gia'.
+				auto Known = Records.find(Update.Key);
+				if (Known == Records.end()) { return EApplyResult::Ignored; }
+				MergeExtras(Known->second, Update);
+				Known->second.LastHeardSeconds = Update.ReceivedSeconds;
+				return EApplyResult::Updated;
 			}
 
 			FClockSync& Clock = Clocks[Update.Key.Source];
@@ -145,7 +219,33 @@ namespace GeoWorld::Entities
 			Record.LastHeardSeconds = Update.ReceivedSeconds;
 			++Record.Updates;
 			Record.Track.Update(State, Update.Algorithm, Now, Settings);
+			MergeExtras(Record, Update);
 			return bNew ? EApplyResult::Created : EApplyResult::Updated;
+		}
+
+		/** Le articolazioni, l'aspetto, i carichi, l'aggancio di un messaggio nel record. */
+		static void MergeExtras(FEntityRecord& Record, const FEntityUpdate& Update)
+		{
+			if (Update.bArticulationsComplete) { Record.Articulations = Update.Articulations; }
+			else
+			{
+				for (const Models::FArticulationValue& V : Update.Articulations)
+				{
+					bool bFound = false;
+					for (Models::FArticulationValue& Old : Record.Articulations)
+					{
+						if (Old.Source == V.Source && Old.Id == V.Id && Old.Name == V.Name && Old.Motion == V.Motion && Old.bRate == V.bRate)
+						{
+							Old = V;
+							bFound = true;
+						}
+					}
+					if (!bFound) { Record.Articulations.push_back(V); }
+				}
+			}
+			if (Update.bHasStores) { Record.Stores = Update.Stores; }
+			if (Update.bHasAppearance) { Record.Appearance = Update.Appearance; }
+			if (Update.bHasAttach) { Record.Attach = Update.Attach; }
 		}
 
 		/** Chi tace da piu' di TimeoutSeconds se ne va (il battito di DIS). Restituisce chi. */
@@ -186,9 +286,26 @@ namespace GeoWorld::Entities
 			return It == Records.end() ? nullptr : &It->second;
 		}
 
-		/** Dove disegnarla adesso (NowSeconds: il tempo nostro). */
-		FDrawnPose PoseAt(const FEntityRecord& Record, double NowSeconds) const
+		/**
+		 * Dove disegnarla adesso (NowSeconds: il tempo nostro). Un'entita'
+		 * agganciata sta dove la mette la madre: la posa della madre adesso,
+		 * piu' lo spostamento negli assi del suo corpo.
+		 */
+		FDrawnPose PoseAt(const FEntityRecord& Record, double NowSeconds, int32_t Depth = 0) const
 		{
+			if (Record.Attach.bAttached && Depth < 8)
+			{
+				if (const FEntityRecord* Parent = Find(Record.Attach.Parent))
+				{
+					const FDrawnPose ParentPose = PoseAt(*Parent, NowSeconds, Depth + 1);
+					FDrawnPose Pose = ParentPose;
+					Pose.Position = ParentPose.Position + ParentPose.Orientation.Rotate(Record.Attach.Offset);
+					Pose.TruthPosition = Pose.Position;
+					Pose.Orientation = (ParentPose.Orientation * FQuatD::FromMatrix(MatrixFromEuler(Record.Attach.Relative))).Normalized();
+					Pose.BlendRemaining = 0.0;
+					return Pose;
+				}
+			}
 			const auto Clock = Clocks.find(Record.Key.Source);
 			const double SimNow = Clock == Clocks.end() ? Record.Track.Last().Time : Clock->second.SimNow(NowSeconds);
 			return Record.Track.Evaluate(SimNow, Settings);

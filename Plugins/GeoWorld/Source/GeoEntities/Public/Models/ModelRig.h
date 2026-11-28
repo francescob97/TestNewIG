@@ -22,7 +22,10 @@
 //    - ogni nodo che un'animazione del file muove (glTF): Prima * Posa * Dopo,
 //      con la posa (traslazione, rotazione, scala) nelle coordinate del file;
 //    - ogni LOD, ogni figlio di switch o di sequenza (si accende e si spegne:
-//      la parte porta le CONDIZIONI per essere visibile).
+//      la parte porta le CONDIZIONI per essere visibile);
+//    - ogni nodo che il descrittore del modello nomina (FRigOptions::KeepNodes):
+//      un pilone, un radar, un portellone che un'articolazione muove attorno a
+//      un perno (Models/Articulation.h).
 //  Le parti vuote (senza geometria e senza figli) si tolgono.
 // =============================================================================
 #pragma once
@@ -35,6 +38,7 @@
 #include <string>
 #include <vector>
 
+#include "Models/Articulation.h"
 #include "Models/ModelData.h"
 
 namespace GeoWorld::Models
@@ -88,6 +92,10 @@ namespace GeoWorld::Models
 		/** Il contenitore della geometria, nel sistema della parte. */
 		float BoundsMin[3] = { 0, 0, 0 }, BoundsMax[3] = { 0, 0, 0 };
 		bool bHasBounds = false;
+		/** Tenuta perche' il descrittore la nomina (si muove attorno a Pivot). */
+		bool bArticulated = false;
+		/** Il perno dei moti che non sono di un DOF: nel sistema della parte (assi dell'attore, metri). Di default il centro della geometria. */
+		double Pivot[3] = { 0, 0, 0 };
 
 		size_t TriangleCount() const
 		{
@@ -105,8 +113,11 @@ namespace GeoWorld::Models
 		int32_t ChildCount = 0;
 		int32_t WordsPerMask = 0;
 		std::vector<uint32_t> Masks;
-		/** Sequenza: quanto dura un giro (s). */
+		/** Sequenza: quanto dura un giro (s), quanto l'ultimo fotogramma (0: come gli altri), quanti giri (0: sempre), avanti e indietro. */
 		float LoopDuration = 0.0f;
+		float LastFrameDuration = 0.0f;
+		int32_t LoopCount = 0;
+		bool bSwing = false;
 
 		int32_t MaskCount() const { return WordsPerMask > 0 ? static_cast<int32_t>(Masks.size()) / WordsPerMask : 0; }
 		bool Shows(int32_t Mask, int32_t Child) const
@@ -149,6 +160,10 @@ namespace GeoWorld::Models
 		double YawDeg = 0.0;
 		/** Metri, negli assi dell'attore (avanti, destra, alto). */
 		double Offset[3] = { 0, 0, 0 };
+		/** I nodi da tenere come parti (per nome, maiuscole a parte): quelli che il descrittore muove. */
+		std::vector<std::string> KeepNodes;
+		/** Il descrittore indicato dalla regola (desc <file>); vuoto: quello accanto al modello, <nome>.geoworld.json. */
+		std::string DescriptorFile;
 	};
 
 	struct FModelRig
@@ -239,6 +254,8 @@ namespace GeoWorld::Models
 		std::vector<FDofValues> Dofs;
 		std::vector<FTrs> Poses;
 		std::vector<int32_t> Masks;
+		/** Il moto in piu' di ogni parte che non e' un DOF (articolazioni, regole, curve), attorno al suo perno. */
+		std::vector<FPartPose> Extra;
 	};
 
 	inline FRigState DefaultRigState(const FModelRig& Rig)
@@ -248,6 +265,7 @@ namespace GeoWorld::Models
 		{
 			State.Dofs.push_back(FDofValues::Current(Part.Dof));
 			State.Poses.push_back(Part.RestTrs);
+			State.Extra.push_back(FPartPose{});
 		}
 		for (const FRigSwitch& Switch : Rig.Switches) { State.Masks.push_back(Switch.DefaultMask); }
 		return State;
@@ -257,7 +275,10 @@ namespace GeoWorld::Models
 	{
 		static const FDofValues Zero;
 		const FDofValues& Values = Index < State.Dofs.size() ? State.Dofs[Index] : Zero;
-		return PartTransform(Part, Values, Index < State.Poses.size() ? &State.Poses[Index] : nullptr);
+		const FAffine Base = PartTransform(Part, Values, Index < State.Poses.size() ? &State.Poses[Index] : nullptr);
+		// Il moto in piu' agisce DENTRO la parte (sui suoi vertici), prima della sua trasformazione.
+		if (Index < State.Extra.size() && !State.Extra[Index].IsZero()) { return Base * PoseMotion(State.Extra[Index], Part.Pivot); }
+		return Base;
 	}
 
 	/** Dal sistema di una parte a quello della radice, con questo stato (le madri vengono prima delle figlie). */
@@ -314,6 +335,13 @@ namespace GeoWorld::Models
 		return true;
 	}
 
+	/** Il nome in minuscolo (per confrontare i nomi delle parti senza badare alle maiuscole). */
+	inline std::string LowerCaseCopy(std::string Text)
+	{
+		for (char& C : Text) { if (C >= 'A' && C <= 'Z') { C = static_cast<char>(C - 'A' + 'a'); } }
+		return Text;
+	}
+
 	namespace RigDetail
 	{
 		inline void Grow(float Min[3], float Max[3], bool& bHas, const float P[3])
@@ -337,6 +365,11 @@ namespace GeoWorld::Models
 		Rig.Format = Model.Format;
 		// La parte di ogni nodo animato, per i canali delle animazioni.
 		std::vector<int32_t> PartOfNode(Model.Nodes.size(), -1);
+		const auto IsKept = [&](const std::string& Name)
+		{
+			for (const std::string& Keep : Options.KeepNodes) { if (!Keep.empty() && LowerCaseCopy(Keep) == LowerCaseCopy(Name)) { return true; } }
+			return false;
+		};
 
 		// La radice: dal file all'attore. K e' la parte lineare (assi, scala,
 		// imbardata): e' il sistema in cui vive la geometria delle parti mobili.
@@ -416,6 +449,12 @@ namespace GeoWorld::Models
 				Lods.push_back(Condition);
 				Part = NewPart(EPartKind::Static, Node.Name);
 			}
+			// Un nodo che il descrittore nomina: una parte (nello stesso sistema della madre), che si muove attorno a un perno.
+			if (NodeIndex != 0 && IsKept(Node.Name))
+			{
+				if (Part == PartIndex) { Part = NewPart(EPartKind::Static, Node.Name); }
+				Rig.Parts[static_cast<size_t>(Part)].bArticulated = true;
+			}
 
 			// La geometria del nodo, nella parte corrente.
 			FRigPart& Target = Rig.Parts[static_cast<size_t>(Part)];
@@ -479,6 +518,9 @@ namespace GeoWorld::Models
 					S.Masks.assign(static_cast<size_t>(S.WordsPerMask) * static_cast<size_t>(std::max(1, S.ChildCount)), 0u);
 					for (int32_t C = 0; C < S.ChildCount; ++C) { S.Masks[static_cast<size_t>(C * S.WordsPerMask + C / 32)] |= 1u << (C % 32); }
 					S.LoopDuration = Node.LoopDuration;
+					S.LastFrameDuration = Node.LastFrameDuration;
+					S.LoopCount = Node.LoopCount;
+					S.bSwing = Node.bSwing;
 				}
 				else
 				{
@@ -553,6 +595,13 @@ namespace GeoWorld::Models
 					break;
 				}
 			}
+		}
+
+		// Il perno di ogni parte: il centro della sua geometria (il descrittore puo' dirne un altro).
+		for (FRigPart& P : Rig.Parts)
+		{
+			if (!P.bHasBounds) { continue; }
+			for (int I = 0; I < 3; ++I) { P.Pivot[I] = 0.5 * (static_cast<double>(P.BoundsMin[I]) + P.BoundsMax[I]); }
 		}
 
 		// Il contenitore di tutto, a riposo, nella radice.

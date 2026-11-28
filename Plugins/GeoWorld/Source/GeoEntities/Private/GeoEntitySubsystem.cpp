@@ -9,7 +9,10 @@
 #include "Georeference/GeoreferenceSubsystem.h"
 #include "Entities/SharedMemoryFormat.h"
 #include "ModelLibrary/GeoModelLibrary.h"
+#include "Models/Articulation.h"
+#include "Models/ModelDescriptor.h"
 #include "Models/ModelLoader.h"
+#include "Models/RigDrive.h"
 #include "Sources/GeoSharedMemorySource.h"
 #include "Water/GeoWaterSubsystem.h"
 
@@ -36,7 +39,9 @@
 #include "UObject/Package.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -47,6 +52,7 @@ namespace
 {
 	const TCHAR* EntityCubePath = TEXT("/Engine/BasicShapes/Cube.Cube");
 	const TCHAR* EntityMaterialPath = TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial");
+	const TCHAR* EntityCylinderPath = TEXT("/Engine/BasicShapes/Cylinder.Cylinder");
 
 	/** Ogni quanto si tolgono quelle che tacciono, e si sceglie chi ha un attore, s. */
 	constexpr double EntityExpirePeriodS = 0.5;
@@ -85,6 +91,43 @@ namespace
 			M.M[3][Row] = A.T[Row];
 		}
 		return FTransform(M);
+	}
+
+	/** Il descrittore agganciato di un modello; uno vuoto se non ne ha (Models/RigDrive.h). */
+	const GeoWorld::Models::FBoundDescriptor& EntityDescriptorOf(const FGeoLoadedModel& Model)
+	{
+		static const GeoWorld::Models::FBoundDescriptor EntityEmptyDescriptor;
+		return Model.Descriptor.IsValid() ? *Model.Descriptor : EntityEmptyDescriptor;
+	}
+
+	/** "1.2.225.1.3" (i campi che mancano sono 0) -> un tipo di entita'. False se non si legge. */
+	bool EntityParseKind(const FString& Text, FEntityKind& Out)
+	{
+		TArray<FString> Fields;
+		Text.ParseIntoArray(Fields, TEXT("."), false);
+		if (Fields.Num() < 1 || Fields.Num() > 7) { return false; }
+		int32 Values[7] = { 0, 0, 0, 0, 0, 0, 0 };
+		for (int32 Index = 0; Index < Fields.Num(); ++Index)
+		{
+			const FString Field = Fields[Index].TrimStartAndEnd();
+			if (!Field.IsNumeric() || Field.Contains(TEXT("-")) || Field.Contains(TEXT("."))) { return false; }
+			Values[Index] = FCString::Atoi(*Field);
+			if (Values[Index] > (Index == 2 ? 65535 : 255)) { return false; }
+		}
+		Out.Kind = static_cast<uint8>(Values[0]);
+		Out.Domain = static_cast<uint8>(Values[1]);
+		Out.Country = static_cast<uint16>(Values[2]);
+		Out.Category = static_cast<uint8>(Values[3]);
+		Out.Subcategory = static_cast<uint8>(Values[4]);
+		Out.Specific = static_cast<uint8>(Values[5]);
+		Out.Extra = static_cast<uint8>(Values[6]);
+		return true;
+	}
+
+	/** Le voci di "motion" nell'ordine dei valori dei comandi: imbardata, beccheggio, rollio, x, y, z. */
+	GeoWorld::Models::EMotion EntityMotionAt(int32 Index)
+	{
+		return static_cast<GeoWorld::Models::EMotion>(FMath::Clamp(Index, 0, GeoWorld::Models::MotionCount - 1));
 	}
 
 	/** La forma di serie del dominio (mentre il modello da file si legge, o se non si legge). */
@@ -306,7 +349,11 @@ void UGeoEntitySubsystem::Tick(float DeltaTime)
 	if (Now >= NextExpire)
 	{
 		NextExpire = Now + EntityExpirePeriodS;
-		for (const FEntityKey& Key : Registry.Expire(Now, TimeoutSeconds)) { DestroyVisual(Key); }
+		for (const FEntityKey& Key : Registry.Expire(Now, TimeoutSeconds))
+		{
+			DestroyVisual(Key);
+			CommandedStores.Remove(Key);
+		}
 	}
 	if (Now >= NextSelection)
 	{
@@ -408,10 +455,15 @@ void UGeoEntitySubsystem::SelectActors(double Now)
 		if (!SpawnActorFor(*Record, Visual)) { Visuals.Remove(Candidate.Key); }
 	}
 
-	// I modelli da file: switch e LOD secondo la camera di adesso.
+	// I modelli da file: i carichi sulle stazioni, poi switch e LOD secondo la camera di adesso.
+	LastCamera = Camera;
+	bHaveLastCamera = true;
 	for (TPair<FEntityKey, FVisual>& Pair : Visuals)
 	{
-		if (Pair.Value.Parts.Num() > 0) { ApplyRig(Pair.Value, &Camera); }
+		if (Pair.Value.Parts.Num() == 0) { continue; }
+		const FEntityRecord* Record = Registry.Find(Pair.Key);
+		if (Record && Pair.Value.Actor.IsValid()) { SyncStores(Pair.Value.Actor.Get(), Pair.Value, *Record); }
+		ApplyRig(Pair.Value, &Camera);
 	}
 }
 
@@ -468,7 +520,7 @@ void UGeoEntitySubsystem::UpdateActors(double Now)
 		Core::FGeodetic Where;
 		if (!ComputeTransform(*Record, &Pair.Value, Now, Location, Rotation, Where)) { continue; }
 		Actor->SetActorLocationAndRotation(Location, Rotation);
-		if (Pair.Value.Animation >= 0) { AnimateVisual(Pair.Value, Now); }
+		DriveVisual(Pair.Value, *Record, Now);
 	}
 }
 
@@ -847,9 +899,14 @@ void UGeoEntitySubsystem::BuildModelParts(AActor* Actor, USceneComponent* Root, 
 	ModelRoot->SetupAttachment(Root);
 	ModelRoot->SetRelativeScale3D(FVector(Units::MetersToUu));
 	ModelRoot->RegisterComponent();
+	Visual.ModelRoot = ModelRoot;
 
 	Visual.RigState = GeoWorld::Models::DefaultRigState(Rig);
+	// Chi muove le parti riparte da capo: i valori dei DOF del file, nessun comando.
+	GeoWorld::Models::InitDrive(Rig, EntityDescriptorOf(Model), Visual.Drive, FPlatformTime::Seconds());
 	Visual.Parts.Reset();
+	Visual.Cables.Reset();
+	Visual.Stores.Reset();
 	for (int32 Index = 0; Index < static_cast<int32>(Rig.Parts.size()); ++Index)
 	{
 		const GeoWorld::Models::FRigPart& Part = Rig.Parts[static_cast<size_t>(Index)];
@@ -876,6 +933,7 @@ void UGeoEntitySubsystem::BuildModelParts(AActor* Actor, USceneComponent* Root, 
 		Visual.Parts.Add(Component);
 	}
 	Visual.ExtentM = Rig.Extent();
+	BuildCables(Actor, Visual);
 	// La visibilita' (switch, LOD) la decide la scelta degli attori subito dopo, con la camera.
 	ApplyRig(Visual, nullptr);
 }
@@ -897,7 +955,8 @@ void UGeoEntitySubsystem::ApplyRig(FVisual& Visual, const FVector* Camera) const
 		USceneComponent* Component = Visual.Parts[Index].Get();
 		if (!Component) { continue; }
 		const GeoWorld::Models::FRigPart& Part = Rig.Parts[static_cast<size_t>(Index)];
-		if (Part.Kind != GeoWorld::Models::EPartKind::Static)
+		// Si muovono i DOF, le parti animate e quelle che il descrittore nomina (la radice no: e' il sistema di tutto).
+		if (Part.Kind != GeoWorld::Models::EPartKind::Static || Part.bArticulated)
 		{
 			Component->SetRelativeTransform(AffineToTransform(GeoWorld::Models::PartTransform(Part, Visual.RigState, static_cast<size_t>(Index))));
 		}
@@ -1000,7 +1059,27 @@ bool UGeoEntitySubsystem::InspectModelFile(const FString& File, TArray<FString>&
 		OutLines.Add(FString::Printf(TEXT("%s: %s"), *Path, *ToFString(Error)));
 		return false;
 	}
-	const GeoWorld::Models::FModelRig Rig = GeoWorld::Models::BuildRig(Model);
+	// Il descrittore accanto al modello (o quello automatico): il rig come lo fa la libreria, con le parti che nomina.
+	GeoWorld::Models::FModelDescriptor Descriptor;
+	FString DescriptorSource = TEXT("automatico (dai nomi delle parti)");
+	{
+		const std::string Beside = GeoWorld::Models::DescriptorPathBeside(std::string(TCHAR_TO_UTF8(*Path)));
+		const std::function<bool(const std::string&, std::vector<uint8_t>&)> ReadFile = FGeoModelLibrary::FileAccess().Read;
+		std::vector<uint8_t> Text;
+		std::string DescriptorError;
+		bool bRead = false;
+		if (ReadFile(Beside, Text))
+		{
+			bRead = GeoWorld::Models::ParseModelDescriptor(std::string(Text.begin(), Text.end()), Descriptor, DescriptorError);
+			if (bRead) { DescriptorSource = ToFString(Beside); }
+			else { OutLines.Add(FString::Printf(TEXT("  ERRORE nel descrittore %s: %s (si usa quello automatico)"), *ToFString(Beside), *ToFString(DescriptorError))); }
+		}
+		if (!bRead) { Descriptor = GeoWorld::Models::AutoDescriptor(Model); }
+	}
+	GeoWorld::Models::FRigOptions RigOptions;
+	RigOptions.KeepNodes = Descriptor.NamedParts();
+	GeoWorld::Models::FModelRig Rig = GeoWorld::Models::BuildRig(Model, RigOptions);
+	const GeoWorld::Models::FBoundDescriptor Bound = GeoWorld::Models::BindDescriptor(Descriptor, Rig);
 	OutLines.Add(FString::Printf(TEXT("%s: %s, %d nodi, %d triangoli, %d materiali, %d punti luce"), *Path, *ToFString(Model.Format),
 		static_cast<int32>(Model.Nodes.size()), static_cast<int32>(Model.TriangleCount()), static_cast<int32>(Model.Materials.size()),
 		static_cast<int32>(Model.LightPoints.size())));
@@ -1033,6 +1112,7 @@ bool UGeoEntitySubsystem::InspectModelFile(const FString& File, TArray<FString>&
 			Animation.Duration, static_cast<int32>(Animation.Channels.size())));
 	}
 	for (const std::string& Warning : Model.Warnings) { OutLines.Add(TEXT("  avviso: ") + ToFString(Warning)); }
+	DescribeDescriptor(Rig, Bound, DescriptorSource, nullptr, OutLines);
 	return true;
 }
 
@@ -1072,6 +1152,7 @@ bool UGeoEntitySubsystem::DescribeEntityRig(const FString& Who, TArray<FString>&
 		OutLines.Add(FString::Printf(TEXT("  animazione %d '%s': %.2f s%s"), static_cast<int32>(Index), *ToFString(Animation.Name), Animation.Duration,
 			bPlaying ? (Visual->bAnimationLoop ? TEXT(" (gira, in loop)") : TEXT(" (gira)")) : TEXT("")));
 	}
+	DescribeDescriptor(Rig, EntityDescriptorOf(*Visual->FileModel), Visual->FileModel->DescriptorSource, Visual, OutLines);
 	return true;
 }
 
@@ -1099,7 +1180,13 @@ bool UGeoEntitySubsystem::SetEntityDof(const FString& Who, const FString& Dof, c
 		OutMessage = FString::Printf(TEXT("%s: nessun DOF '%s' (geo.Entities.Dof %s per l'elenco)"), *Label, *Dof, *Who);
 		return false;
 	}
-	GeoWorld::Models::FDofValues V = Visual->RigState.Dofs[static_cast<size_t>(Found)];
+	// Si cambia la BASE del DOF: le articolazioni (protocolli, comandi, regole) si sommano sopra.
+	GeoWorld::Models::FRigDrive& Drive = Visual->Drive;
+	if (!Drive.bInitialized || Drive.DofBase.size() != Rig.Parts.size())
+	{
+		GeoWorld::Models::InitDrive(Rig, EntityDescriptorOf(*Visual->FileModel), Drive, FPlatformTime::Seconds());
+	}
+	GeoWorld::Models::FDofValues V = Drive.DofBase[static_cast<size_t>(Found)];
 	// L'ordine dei valori: imbardata, beccheggio, rollio (gradi), poi x, y, z (m) nel sistema del DOF.
 	if (Values.Num() >= 1) { V.Rotate[2] = Values[0]; }
 	if (Values.Num() >= 2) { V.Rotate[0] = Values[1]; }
@@ -1107,9 +1194,11 @@ bool UGeoEntitySubsystem::SetEntityDof(const FString& Who, const FString& Dof, c
 	for (int32 Axis = 0; Axis < 3; ++Axis) { if (Values.Num() >= 4 + Axis) { V.Translate[Axis] = Values[3 + Axis]; } }
 	const GeoWorld::Models::FRigPart& Part = Rig.Parts[static_cast<size_t>(Found)];
 	V = GeoWorld::Models::ClampDof(Part.Dof, V);
+	Drive.DofBase[static_cast<size_t>(Found)] = V;
+	// Senza niente che guidi il rig a ogni frame, questo e' il valore; altrimenti lo rifa' il prossimo frame.
 	Visual->RigState.Dofs[static_cast<size_t>(Found)] = V;
 	ApplyRig(*Visual, nullptr);
-	OutMessage = FString::Printf(TEXT("%s, DOF '%s': imbardata %.1f, beccheggio %.1f, rollio %.1f (dentro i limiti del modello)"),
+	OutMessage = FString::Printf(TEXT("%s, DOF '%s': imbardata %.1f, beccheggio %.1f, rollio %.1f (dentro i limiti del modello; le articolazioni si sommano)"),
 		*Label, *ToFString(Part.Name), V.Rotate[2], V.Rotate[0], V.Rotate[1]);
 	return true;
 }
@@ -1142,11 +1231,11 @@ bool UGeoEntitySubsystem::SetEntitySwitch(const FString& Who, const FString& Swi
 	return false;
 }
 
-void UGeoEntitySubsystem::AnimateVisual(FVisual& Visual, double Now) const
+bool UGeoEntitySubsystem::AnimateVisual(FVisual& Visual, double Now) const
 {
-	if (!Visual.FileModel.IsValid() || !Visual.FileModel->Rig.IsValid()) { Visual.Animation = -1; return; }
+	if (!Visual.FileModel.IsValid() || !Visual.FileModel->Rig.IsValid()) { Visual.Animation = -1; return false; }
 	const GeoWorld::Models::FModelRig& Rig = *Visual.FileModel->Rig;
-	if (Visual.Animation < 0 || static_cast<size_t>(Visual.Animation) >= Rig.Animations.size()) { Visual.Animation = -1; return; }
+	if (Visual.Animation < 0 || static_cast<size_t>(Visual.Animation) >= Rig.Animations.size()) { Visual.Animation = -1; return false; }
 	const double Duration = Rig.Animations[static_cast<size_t>(Visual.Animation)].Duration;
 	// In avanti si parte dal primo fotogramma, all'indietro (velocita' negativa) dall'ultimo.
 	const bool bBackward = Visual.AnimationSpeed < 0.0;
@@ -1163,8 +1252,8 @@ void UGeoEntitySubsystem::AnimateVisual(FVisual& Visual, double Now) const
 		bFinished = true;
 	}
 	GeoWorld::Models::ApplyAnimation(Rig, Visual.Animation, Time, Visual.RigState);
-	ApplyRig(Visual, nullptr);
 	if (bFinished) { Visual.Animation = -1; }
+	return true;
 }
 
 bool UGeoEntitySubsystem::SetEntityAnimation(const FString& Who, const FString& Animation, bool bLoop, double Speed, FString& OutMessage)
@@ -1209,4 +1298,590 @@ bool UGeoEntitySubsystem::SetEntityAnimation(const FString& Who, const FString& 
 	OutMessage = FString::Printf(TEXT("%s: animazione '%s' (%.2f s)%s, velocita' %.2f"), *Label, *ToFString(Rig.Animations[static_cast<size_t>(Found)].Name),
 		Duration, bLoop ? TEXT(" in loop") : TEXT(" una volta"), Visual->AnimationSpeed);
 	return true;
+}
+
+// ============================================================================
+//  Chi muove le parti, i cavi, i carichi (docs/modelli-design.md, sezione 14)
+// ============================================================================
+
+void UGeoEntitySubsystem::DriveVisual(FVisual& Visual, const FEntityRecord& Record, double Now)
+{
+	if (!Visual.FileModel.IsValid() || !Visual.FileModel->Rig.IsValid() || Visual.Parts.Num() == 0) { return; }
+	const GeoWorld::Models::FModelRig& Rig = *Visual.FileModel->Rig;
+	const GeoWorld::Models::FBoundDescriptor& Bound = EntityDescriptorOf(*Visual.FileModel);
+	bool bSequences = false;
+	for (const GeoWorld::Models::FRigSwitch& Switch : Rig.Switches) { bSequences = bSequences || Switch.bSequence; }
+	bool bManual = false;
+	for (const GeoWorld::Models::FPartPose& ManualPose : Visual.Drive.Manual) { bManual = bManual || !ManualPose.IsZero(); }
+
+	bool bChanged = false;
+	// Senza descrittore, sequenze o pose a mano non c'e' niente da guidare: i DOF restano come sono.
+	if (!Bound.IsEmpty() || bSequences || bManual)
+	{
+		GeoWorld::Models::FDriveInputs In;
+		In.Time = Now;
+		const FDrawnPose Pose = Registry.PoseAt(Record, Now);
+		// L'avanti del corpo nell'ECEF: la velocita' lungo l'avanti (negativa in retromarcia).
+		In.ForwardSpeed = Pose.Velocity.Dot(Pose.Orientation.Rotate(Core::FEcef{ 1.0, 0.0, 0.0 }));
+		// r, la velocita' angolare attorno a Z del corpo (in giu'): positiva a destra, come vuole RigDrive.
+		In.YawRateDeg = Record.Track.HasState() ? Record.Track.Last().AngularVelocity.Z / Core::DegToRad : 0.0;
+		In.bEngineOn = Record.Appearance.bEngineOn;
+		In.Protocol = &Record.Articulations;
+		GeoWorld::Models::DriveRig(Rig, Bound, In, Visual.Drive, Visual.RigState);
+		bChanged = true;
+	}
+	if (Visual.Animation >= 0 && AnimateVisual(Visual, Now)) { bChanged = true; }
+	if (!bChanged) { return; }
+	// Le sequenze cambiano cosa si vede: serve la camera (quella dell'ultima scelta, al piu' un quarto di secondo fa).
+	ApplyRig(Visual, bSequences && bHaveLastCamera ? &LastCamera : nullptr);
+	UpdateCables(Visual);
+	UpdateStores(Visual);
+}
+
+void UGeoEntitySubsystem::BuildCables(AActor* Actor, FVisual& Visual)
+{
+	Visual.Cables.Reset();
+	USceneComponent* ModelRoot = Visual.ModelRoot.Get();
+	if (!Actor || !ModelRoot || !Visual.FileModel.IsValid()) { return; }
+	const GeoWorld::Models::FBoundDescriptor& Bound = EntityDescriptorOf(*Visual.FileModel);
+	if (Bound.Desc.Cables.empty()) { return; }
+	if (!CylinderMesh.IsValid())
+	{
+		CylinderMesh.Reset(LoadObject<UStaticMesh>(nullptr, EntityCylinderPath, nullptr, LOAD_NoWarn | LOAD_Quiet));
+		if (!CylinderMesh.IsValid()) { return; }
+	}
+	if (!BaseMaterial.IsValid())
+	{
+		BaseMaterial.Reset(LoadObject<UMaterialInterface>(nullptr, EntityMaterialPath, nullptr, LOAD_NoWarn | LOAD_Quiet));
+	}
+	for (const GeoWorld::Models::FDescCable& Cable : Bound.Desc.Cables)
+	{
+		// Un materiale per cavo, del suo colore (lo tengono vivo i componenti che lo usano).
+		UMaterialInstanceDynamic* Material = nullptr;
+		if (BaseMaterial.IsValid())
+		{
+			Material = UMaterialInstanceDynamic::Create(BaseMaterial.Get(), Actor);
+			Material->SetVectorParameterValue(TEXT("Color"), FLinearColor(FColor(Cable.Rgba[0], Cable.Rgba[1], Cable.Rgba[2], Cable.Rgba[3])));
+		}
+		TArray<TWeakObjectPtr<UStaticMeshComponent>>& Segments = Visual.Cables.AddDefaulted_GetRef();
+		for (int32 Index = 0; Index < FMath::Max(1, Cable.Segments); ++Index)
+		{
+			UStaticMeshComponent* Segment = NewObject<UStaticMeshComponent>(Actor);
+			Segment->SetMobility(EComponentMobility::Movable);
+			Segment->SetStaticMesh(CylinderMesh.Get());
+			Segment->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			if (Material) { Segment->SetMaterial(0, Material); }
+			Segment->SetupAttachment(ModelRoot);
+			Segment->RegisterComponent();
+			Segments.Add(Segment);
+		}
+	}
+	UpdateCables(Visual);
+}
+
+void UGeoEntitySubsystem::UpdateCables(FVisual& Visual) const
+{
+	if (Visual.Cables.Num() == 0 || !Visual.FileModel.IsValid() || !Visual.FileModel->Rig.IsValid()) { return; }
+	const GeoWorld::Models::FModelRig& Rig = *Visual.FileModel->Rig;
+	const GeoWorld::Models::FBoundDescriptor& Bound = EntityDescriptorOf(*Visual.FileModel);
+	for (int32 CableIndex = 0; CableIndex < Visual.Cables.Num() && CableIndex < static_cast<int32>(Bound.Desc.Cables.size()); ++CableIndex)
+	{
+		// I punti nel sistema della radice, in metri: proprio lo spazio sotto "Modello".
+		const std::vector<std::array<double, 3>> Points = GeoWorld::Models::CableToRoot(Rig, Visual.RigState, Bound, static_cast<size_t>(CableIndex));
+		const double Diameter = 2.0 * Bound.Desc.Cables[static_cast<size_t>(CableIndex)].Radius;
+		const TArray<TWeakObjectPtr<UStaticMeshComponent>>& Segments = Visual.Cables[CableIndex];
+		for (int32 Index = 0; Index < Segments.Num(); ++Index)
+		{
+			UStaticMeshComponent* Segment = Segments[Index].Get();
+			if (!Segment) { continue; }
+			if (static_cast<size_t>(Index) + 1 >= Points.size()) { Segment->SetVisibility(false); continue; }
+			const std::array<double, 3>& P = Points[static_cast<size_t>(Index)];
+			const std::array<double, 3>& Q = Points[static_cast<size_t>(Index) + 1];
+			const FVector A(P[0], P[1], P[2]), B(Q[0], Q[1], Q[2]);
+			const FVector Along = B - A;
+			const double Length = Along.Size();
+			// Il cilindro del motore e' lungo Z, centrato, di 100 unita' di Unreal (1 m): sotto "Modello" si e' in metri,
+			// quindi la sua scala e' la misura voluta in metri per UuToMeters.
+			const FQuat Rotation = Length > 1e-6 ? FQuat::FindBetweenNormals(FVector::UpVector, Along / Length) : FQuat::Identity;
+			Segment->SetRelativeTransform(FTransform(Rotation, (A + B) * 0.5, FVector(Diameter, Diameter, Length) * Units::UuToMeters));
+		}
+	}
+}
+
+void UGeoEntitySubsystem::SyncStores(AActor* Actor, FVisual& Visual, const FEntityRecord& Record)
+{
+	USceneComponent* ModelRoot = Visual.ModelRoot.Get();
+	if (!Actor || !ModelRoot || !Visual.FileModel.IsValid() || !Visual.FileModel->Rig.IsValid()) { return; }
+	const GeoWorld::Models::FBoundDescriptor& Bound = EntityDescriptorOf(*Visual.FileModel);
+
+	// Quelli voluti: dei protocolli, con sopra quelli dei comandi (stessa stazione: vince il comando; tipo 0: stazione vuota).
+	TArray<FAttachedStore> Wanted;
+	for (const FAttachedStore& Store : Record.Stores) { Wanted.Add(Store); }
+	if (const TArray<FAttachedStore>* Commanded = CommandedStores.Find(Record.Key))
+	{
+		for (const FAttachedStore& Store : *Commanded)
+		{
+			Wanted.RemoveAll([&Store](const FAttachedStore& Other) { return Other.Station == Store.Station; });
+			Wanted.Add(Store);
+		}
+	}
+	Wanted.RemoveAll([](const FAttachedStore& Store) { return Store.Kind.Kind == 0; });
+
+	// Via quelli che non ci sono piu' (prima i componenti, poi la loro radice).
+	for (int32 Index = Visual.Stores.Num() - 1; Index >= 0; --Index)
+	{
+		const FVisual::FStoreVisual& Have = Visual.Stores[Index];
+		const bool bWanted = Wanted.ContainsByPredicate([&Have](const FAttachedStore& Store) { return Store.Station == Have.Station && Store.Kind == Have.Kind; });
+		if (bWanted) { continue; }
+		for (const TWeakObjectPtr<USceneComponent>& Component : Have.Components) { if (Component.IsValid()) { Component->DestroyComponent(); } }
+		if (Have.Root.IsValid()) { Have.Root->DestroyComponent(); }
+		Visual.Stores.RemoveAt(Index);
+	}
+
+	for (const FAttachedStore& Store : Wanted)
+	{
+		FVisual::FStoreVisual* Existing = Visual.Stores.FindByPredicate([&Store](const FVisual::FStoreVisual& Have) { return Have.Station == Store.Station && Have.Kind == Store.Kind; });
+		if (!Existing)
+		{
+			FVisual::FStoreVisual& Added = Visual.Stores.AddDefaulted_GetRef();
+			Added.Station = Store.Station;
+			Added.Kind = Store.Kind;
+			for (size_t Point = 0; Point < Bound.Desc.AttachPoints.size(); ++Point)
+			{
+				if (Bound.Desc.AttachPoints[Point].Station == Store.Station) { Added.AttachPoint = static_cast<int32>(Point); break; }
+			}
+			if (Added.AttachPoint < 0)
+			{
+				const FString Problem = FString::Printf(TEXT("%s: nessun punto di attacco per la stazione %u (attach_points nel descrittore): il carico non si vede"),
+					*Visual.FileModel->Path, Store.Station);
+				if (!ReportedProblems.Contains(Problem))
+				{
+					ReportedProblems.Add(Problem);
+					UE_LOG(LogGeoWorld, Warning, TEXT("[GeoEntities] %s"), *Problem);
+				}
+			}
+			// Il modello del carico dalla tabella, come per un'entita' (un missile ha la sua regola).
+			const FModelMatch Match = Models.Find(Store.Kind);
+			const FModelSpec* Spec = Match.Rule ? &Match.Rule->Model : nullptr;
+			if (Spec && Spec->IsFile() && Library.IsValid())
+			{
+				const FString Path = Library->ResolvePath(ToFString(Spec->File));
+				Added.FileModel = Library->Request(Path, Spec->FileOptions, Path + TEXT("|") + ToFString(Spec->Text));
+			}
+			Existing = &Added;
+		}
+		if (Existing->bBuilt || Existing->AttachPoint < 0) { continue; }
+		// Il suo modello si sta leggendo: alla prossima scelta.
+		if (Existing->FileModel.IsValid() && Existing->FileModel->State == EGeoModelState::Loading) { continue; }
+
+		USceneComponent* StoreRoot = NewObject<USceneComponent>(Actor);
+		StoreRoot->SetMobility(EComponentMobility::Movable);
+		StoreRoot->SetupAttachment(ModelRoot);
+		StoreRoot->RegisterComponent();
+		Existing->Root = StoreRoot;
+		Existing->bBuilt = true;
+		// Sotto la radice del carico si e' in metri (come sotto "Modello"): le mesh in unita' di Unreal scalano di UuToMeters.
+		const auto AddMesh = [&](UStaticMesh* Mesh, const FTransform& Transform)
+		{
+			UStaticMeshComponent* Component = NewObject<UStaticMeshComponent>(Actor);
+			Component->SetMobility(EComponentMobility::Movable);
+			Component->SetStaticMesh(Mesh);
+			Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			Component->SetupAttachment(StoreRoot);
+			Component->SetRelativeTransform(Transform);
+			Component->RegisterComponent();
+			Existing->Components.Add(Component);
+			return Component;
+		};
+		const FModelMatch Match = Models.Find(Store.Kind);
+		const FModelSpec* Spec = Match.Rule ? &Match.Rule->Model : nullptr;
+		if (Existing->FileModel.IsValid() && Existing->FileModel->State == EGeoModelState::Ready && Existing->FileModel->Rig.IsValid())
+		{
+			// Le parti a riposo, il LOD piu' dettagliato: un carico non si articola.
+			const GeoWorld::Models::FModelRig& StoreRig = *Existing->FileModel->Rig;
+			const GeoWorld::Models::FRigState Rest = GeoWorld::Models::DefaultRigState(StoreRig);
+			const double Near[3] = { 0.0, 0.0, 0.0 };
+			for (int32 Index = 0; Index < static_cast<int32>(StoreRig.Parts.size()); ++Index)
+			{
+				UStaticMesh* Mesh = Existing->FileModel->PartMeshes.IsValidIndex(Index) ? Existing->FileModel->PartMeshes[Index].Get() : nullptr;
+				if (!Mesh || !GeoWorld::Models::IsPartVisible(StoreRig, StoreRig.Parts[static_cast<size_t>(Index)], Rest, Near)) { continue; }
+				AddMesh(Mesh, AffineToTransform(GeoWorld::Models::PartToRoot(StoreRig, Rest, Index)));
+			}
+		}
+		else if (Spec && Spec->IsAsset())
+		{
+			const FString Path = ToFString(Spec->Asset);
+			TStrongObjectPtr<UStaticMesh>* Cached = AssetMeshes.Find(Path);
+			if (!Cached)
+			{
+				Cached = &AssetMeshes.Add(Path, TStrongObjectPtr<UStaticMesh>(LoadObject<UStaticMesh>(nullptr, *Path, nullptr, LOAD_NoWarn | LOAD_Quiet)));
+				if (!Cached->IsValid()) { MissingAssets.AddUnique(Path); }
+			}
+			if (Cached->IsValid()) { AddMesh(Cached->Get(), FTransform(FQuat::Identity, FVector::ZeroVector, FVector(Units::UuToMeters))); }
+		}
+		else if (CubeMesh.IsValid())
+		{
+			const std::vector<FBoxPart> Parts = Spec && !Spec->IsAsset() && !Spec->IsFile() ? Spec->Parts : DefaultShape(Store.Kind);
+			UMaterialInterface* Material = MaterialFor(Record.Force, false);
+			for (const FBoxPart& Part : Parts)
+			{
+				UStaticMeshComponent* Box = AddMesh(CubeMesh.Get(), FTransform(FQuat::Identity, FVector(Part.CenterX, Part.CenterY, Part.CenterZ),
+					FVector(Part.SizeX, Part.SizeY, Part.SizeZ) * Units::UuToMeters));
+				if (Material) { Box->SetMaterial(0, Material); }
+			}
+		}
+	}
+	UpdateStores(Visual);
+}
+
+void UGeoEntitySubsystem::UpdateStores(FVisual& Visual) const
+{
+	if (Visual.Stores.Num() == 0 || !Visual.FileModel.IsValid() || !Visual.FileModel->Rig.IsValid()) { return; }
+	const GeoWorld::Models::FModelRig& Rig = *Visual.FileModel->Rig;
+	const GeoWorld::Models::FBoundDescriptor& Bound = EntityDescriptorOf(*Visual.FileModel);
+	for (const FVisual::FStoreVisual& Store : Visual.Stores)
+	{
+		// Il punto di attacco segue la sua parte (un pilone su un'ala che si muove).
+		USceneComponent* StoreRoot = Store.Root.Get();
+		if (!StoreRoot || Store.AttachPoint < 0) { continue; }
+		StoreRoot->SetRelativeTransform(AffineToTransform(GeoWorld::Models::AttachPointToRoot(Rig, Visual.RigState, Bound, static_cast<size_t>(Store.AttachPoint))));
+	}
+}
+
+bool UGeoEntitySubsystem::SetEntityArticulation(const FString& Who, const FString& What, const TArray<double>& Values, FString& OutMessage)
+{
+	using namespace GeoWorld::Models;
+	FString Label;
+	FVisual* Visual = FindVisual(Who, Label);
+	if (!Visual || !Visual->FileModel.IsValid() || !Visual->FileModel->Rig.IsValid())
+	{
+		OutMessage = FString::Printf(TEXT("'%s': nessuna entita' a schermo con un modello da file"), *Who);
+		return false;
+	}
+	const FModelRig& Rig = *Visual->FileModel->Rig;
+	const FBoundDescriptor& Bound = EntityDescriptorOf(*Visual->FileModel);
+	FRigDrive& Drive = Visual->Drive;
+	const double Now = FPlatformTime::Seconds();
+	if (!Drive.bInitialized || Drive.Manual.size() != Rig.Parts.size()) { InitDrive(Rig, Bound, Drive, Now); }
+	const FString Wanted = What.TrimStartAndEnd();
+
+	if (Wanted.Equals(TEXT("reset"), ESearchCase::IgnoreCase))
+	{
+		Drive.Commanded.clear();
+		Drive.RateTotals.clear();
+		for (FPartPose& Pose : Drive.Manual) { Pose = FPartPose{}; }
+		// Subito: senza descrittore nessuno guida piu' il rig a ogni frame, e resterebbe l'ultima posa.
+		for (size_t Index = 0; Index < Rig.Parts.size() && Index < Visual->RigState.Dofs.size() && Index < Drive.DofBase.size(); ++Index)
+		{
+			if (Rig.Parts[Index].Kind == EPartKind::Dof) { Visual->RigState.Dofs[Index] = ClampDof(Rig.Parts[Index].Dof, Drive.DofBase[Index]); }
+			if (Index < Visual->RigState.Extra.size()) { Visual->RigState.Extra[Index] = FPartPose{}; }
+		}
+		ApplyRig(*Visual, nullptr);
+		UpdateCables(*Visual);
+		UpdateStores(*Visual);
+		OutMessage = FString::Printf(TEXT("%s: tolte le articolazioni date a mano (restano quelle dei protocolli e delle regole)"), *Label);
+		return true;
+	}
+	if (Values.Num() == 0)
+	{
+		OutMessage = TEXT("manca il valore (gradi, o metri per x, y, z)");
+		return false;
+	}
+	const auto CountMatches = [&Bound](EArticulationSource Source, uint32 Id, EMotion Motion)
+	{
+		int32 Count = 0;
+		for (size_t Index = 0; Index < Bound.Desc.Articulations.size(); ++Index)
+		{
+			const FDescArticulation& A = Bound.Desc.Articulations[Index];
+			if (A.Source == Source && A.Id == Id && (A.bAnyMotion || A.Motion == Motion) && Bound.ArticulationPart[Index] >= 0) { ++Count; }
+		}
+		return Count;
+	};
+	const FString NoMatch = TEXT(" (ma nessuna articolazione del descrittore risponde: geo.Entities.Dof per l'elenco)");
+
+	if (Wanted.StartsWith(TEXT("dis:"), ESearchCase::IgnoreCase))
+	{
+		const FString Number = Wanted.Mid(4);
+		const uint64 Type = Number.IsNumeric() ? FCString::Strtoui64(*Number, nullptr, 10) : 0;
+		FArticulationValue Value;
+		Value.Source = EArticulationSource::Dis;
+		Value.Id = static_cast<uint32_t>(Type & ~uint64(31));
+		const uint32 Metric = static_cast<uint32>(Type & 31u);
+		if (Type == 0 || Type > 0xFFFFFFFFull || !DisMetricToMotion(Metric, Value.Motion, Value.bRate))
+		{
+			OutMessage = FString::Printf(TEXT("'%s': serve il tipo di parametro di DIS, classe + metrica (4096 + 11 = 4107: azimut della torretta)"), *Wanted);
+			return false;
+		}
+		Value.Value = Values[0];
+		SetCommanded(Drive, Value);
+		const FString ClassName = ToFString(DisPartClassName(Value.Id));
+		OutMessage = FString::Printf(TEXT("%s: DIS %u%s, %s%s = %.2f%s"), *Label, Value.Id,
+			ClassName.IsEmpty() ? TEXT("") : *FString::Printf(TEXT(" (%s)"), *ClassName), *ToFString(MotionName(Value.Motion)),
+			Value.bRate ? TEXT(" al secondo") : TEXT(""), Value.Value,
+			CountMatches(EArticulationSource::Dis, Value.Id, Value.Motion) > 0 ? TEXT("") : *NoMatch);
+		return true;
+	}
+	if (Wanted.StartsWith(TEXT("cigi:"), ESearchCase::IgnoreCase))
+	{
+		const FString Number = Wanted.Mid(5);
+		if (!Number.IsNumeric())
+		{
+			OutMessage = FString::Printf(TEXT("'%s': serve l'id della parte di CIGI (cigi:2)"), *Wanted);
+			return false;
+		}
+		const uint32 Id = static_cast<uint32>(FCString::Atoi(*Number));
+		for (int32 Index = 0; Index < Values.Num() && Index < MotionCount; ++Index)
+		{
+			FArticulationValue Value;
+			Value.Source = EArticulationSource::Cigi;
+			Value.Id = Id;
+			Value.Motion = EntityMotionAt(Index);
+			Value.Value = Values[Index];
+			SetCommanded(Drive, Value);
+		}
+		OutMessage = FString::Printf(TEXT("%s: CIGI parte %u, %d valori (imbardata, beccheggio, rollio, x, y, z)%s"), *Label, Id,
+			FMath::Min(Values.Num(), MotionCount), CountMatches(EArticulationSource::Cigi, Id, EMotion::Yaw) > 0 ? TEXT("") : *NoMatch);
+		return true;
+	}
+	const std::string Name(TCHAR_TO_UTF8(*Wanted));
+	for (const FDescArticulation& A : Bound.Desc.Articulations)
+	{
+		if (A.Source != EArticulationSource::Name || LowerCaseCopy(A.Name) != LowerCaseCopy(Name)) { continue; }
+		// Un asse solo: il primo valore; tutti gli assi: nell'ordine imbardata, beccheggio, rollio, x, y, z.
+		const int32 Count = A.bAnyMotion ? FMath::Min(Values.Num(), MotionCount) : 1;
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			FArticulationValue Value;
+			Value.Source = EArticulationSource::Name;
+			Value.Name = A.Name;
+			Value.Motion = A.bAnyMotion ? EntityMotionAt(Index) : A.Motion;
+			Value.Value = Values[Index];
+			SetCommanded(Drive, Value);
+		}
+		OutMessage = FString::Printf(TEXT("%s: articolazione '%s' = %.2f%s"), *Label, *ToFString(A.Name), Values[0],
+			A.bAnyMotion ? TEXT(" (e gli altri assi, se dati)") : TEXT(""));
+		return true;
+	}
+	const int32 Part = FindPartByName(Rig, Name);
+	if (Part > 0 && static_cast<size_t>(Part) < Drive.Manual.size())
+	{
+		FPartPose& Pose = Drive.Manual[static_cast<size_t>(Part)];
+		for (int32 Index = 0; Index < Values.Num() && Index < MotionCount; ++Index) { Pose.Value[Index] = Values[Index]; }
+		const FRigPart& RigPart = Rig.Parts[static_cast<size_t>(Part)];
+		const bool bMoves = RigPart.Kind == EPartKind::Dof || RigPart.bArticulated;
+		OutMessage = FString::Printf(TEXT("%s, parte '%s': imbardata %.1f, beccheggio %.1f, rollio %.1f, x %.2f, y %.2f, z %.2f%s"), *Label,
+			*ToFString(RigPart.Name), Pose.Value[0], Pose.Value[1], Pose.Value[2], Pose.Value[3], Pose.Value[4], Pose.Value[5],
+			bMoves ? TEXT("") : TEXT(" (la parte e' fusa con la madre: nominala nel descrittore perche' si muova da sola)"));
+		return true;
+	}
+	FString Names;
+	for (const FDescArticulation& A : Bound.Desc.Articulations)
+	{
+		if (A.Source == EArticulationSource::Name) { Names += (Names.IsEmpty() ? TEXT("") : TEXT(", ")) + ToFString(A.Name); }
+	}
+	OutMessage = FString::Printf(TEXT("%s: '%s' non e' dis:<tipo>, cigi:<id>, un'articolazione del descrittore%s ne' una parte (geo.Entities.Dof %s per l'elenco)"),
+		*Label, *Wanted, Names.IsEmpty() ? TEXT("") : *FString::Printf(TEXT(" (%s)"), *Names), *Who);
+	return false;
+}
+
+bool UGeoEntitySubsystem::PlayEntityCurve(const FString& Who, const FString& Curve, bool bReverse, bool bStop, double Speed, FString& OutMessage)
+{
+	using namespace GeoWorld::Models;
+	FString Label;
+	FVisual* Visual = FindVisual(Who, Label);
+	if (!Visual || !Visual->FileModel.IsValid() || !Visual->FileModel->Rig.IsValid())
+	{
+		OutMessage = FString::Printf(TEXT("'%s': nessuna entita' a schermo con un modello da file"), *Who);
+		return false;
+	}
+	const FModelRig& Rig = *Visual->FileModel->Rig;
+	const FBoundDescriptor& Bound = EntityDescriptorOf(*Visual->FileModel);
+	if (Bound.Desc.Curves.empty())
+	{
+		OutMessage = FString::Printf(TEXT("%s: il descrittore del modello non ha curve (\"curves\": docs/modelli-design.md, sezione 14)"), *Label);
+		return false;
+	}
+	const double Now = FPlatformTime::Seconds();
+	if (!Visual->Drive.bInitialized || Visual->Drive.Curves.size() != Bound.Desc.Curves.size()) { InitDrive(Rig, Bound, Visual->Drive, Now); }
+	const std::string Name(TCHAR_TO_UTF8(*Curve.TrimStartAndEnd()));
+	const bool bFound = bStop ? StopCurve(Bound, Visual->Drive, Name, Now) : PlayCurve(Bound, Visual->Drive, Name, bReverse, Now, Speed);
+	if (!bFound)
+	{
+		FString Names;
+		for (const FDescCurve& C : Bound.Desc.Curves) { Names += (Names.IsEmpty() ? TEXT("") : TEXT(", ")) + ToFString(C.Name); }
+		OutMessage = FString::Printf(TEXT("%s: nessuna curva '%s' (ci sono: %s)"), *Label, *Curve, *Names);
+		return false;
+	}
+	for (const FDescCurve& C : Bound.Desc.Curves)
+	{
+		if (LowerCaseCopy(C.Name) != LowerCaseCopy(Name)) { continue; }
+		const double Rate = Speed > 0.0 ? Speed : 1.0;
+		OutMessage = bStop ? FString::Printf(TEXT("%s: curva '%s' ferma dov'e'"), *Label, *ToFString(C.Name))
+			: FString::Printf(TEXT("%s: curva '%s' %s, %.1f s"), *Label, *ToFString(C.Name), bReverse ? TEXT("all'indietro") : TEXT("in avanti"),
+				C.Curve.Duration() / Rate);
+		break;
+	}
+	return true;
+}
+
+bool UGeoEntitySubsystem::SetEntityStore(const FString& Who, int32 Station, const FString& KindText, FString& OutMessage)
+{
+	FString Label;
+	FVisual* Visual = FindVisual(Who, Label);
+	if (!Visual)
+	{
+		OutMessage = FString::Printf(TEXT("'%s': nessuna entita' a schermo con questo nome"), *Who);
+		return false;
+	}
+	FEntityKey Key;
+	bool bKey = false;
+	for (const TPair<FEntityKey, FVisual>& Pair : Visuals)
+	{
+		if (&Pair.Value == Visual) { Key = Pair.Key; bKey = true; break; }
+	}
+	if (!bKey) { return false; }
+	const FString Text = KindText.TrimStartAndEnd();
+	if (Text.Equals(TEXT("reset"), ESearchCase::IgnoreCase))
+	{
+		CommandedStores.Remove(Key);
+		OutMessage = FString::Printf(TEXT("%s: i carichi tornano quelli dei protocolli"), *Label);
+	}
+	else
+	{
+		// Tutto 0: la stazione vuota (anche se un protocollo ci mette qualcosa).
+		FEntityKind Kind;
+		const bool bEmpty = Text.IsEmpty() || Text.Equals(TEXT("none"), ESearchCase::IgnoreCase) || Text.Equals(TEXT("vuota"), ESearchCase::IgnoreCase);
+		if (!bEmpty && !EntityParseKind(Text, Kind))
+		{
+			OutMessage = FString::Printf(TEXT("'%s': serve un tipo di DIS (2.1.225.1.1: tipo.dominio.paese.categoria...), 'none' per vuotare la stazione, 'reset'"), *Text);
+			return false;
+		}
+		if (Station < 1)
+		{
+			OutMessage = TEXT("la stazione e' un numero da 1 in su (come i parametri \"attached part\" di DIS)");
+			return false;
+		}
+		TArray<FAttachedStore>& List = CommandedStores.FindOrAdd(Key);
+		List.RemoveAll([Station](const FAttachedStore& Store) { return Store.Station == static_cast<uint32_t>(Station); });
+		FAttachedStore Store;
+		Store.Station = static_cast<uint32_t>(Station);
+		Store.Kind = Kind;
+		List.Add(Store);
+		if (bEmpty)
+		{
+			OutMessage = FString::Printf(TEXT("%s: stazione %d vuota"), *Label, Station);
+		}
+		else
+		{
+			const FModelMatch Match = Models.Find(Kind);
+			OutMessage = FString::Printf(TEXT("%s: stazione %d, %s -> %s"), *Label, Station, *ToFString(Kind.Text()),
+				Match.Rule ? *ToFString(Match.Rule->Model.Text) : TEXT("la forma di serie"));
+		}
+	}
+	// Si vede solo con un modello da file che ha un punto di attacco per quella stazione.
+	bool bPoint = false;
+	if (Visual->FileModel.IsValid())
+	{
+		for (const GeoWorld::Models::FDescAttachPoint& Point : EntityDescriptorOf(*Visual->FileModel).Desc.AttachPoints)
+		{
+			bPoint = bPoint || Point.Station == static_cast<uint32_t>(Station);
+		}
+	}
+	if (!Text.Equals(TEXT("reset"), ESearchCase::IgnoreCase) && !bPoint)
+	{
+		OutMessage += FString::Printf(TEXT(" (ma il modello non ha un punto di attacco per la stazione %d: non si vede; attach_points nel descrittore)"), Station);
+	}
+	const FEntityRecord* Record = Registry.Find(Key);
+	if (Record && Visual->Actor.IsValid()) { SyncStores(Visual->Actor.Get(), *Visual, *Record); }
+	return true;
+}
+
+void UGeoEntitySubsystem::DescribeDescriptor(const GeoWorld::Models::FModelRig& Rig, const GeoWorld::Models::FBoundDescriptor& Bound,
+	const FString& Source, const FVisual* Visual, TArray<FString>& OutLines)
+{
+	using namespace GeoWorld::Models;
+	const FModelDescriptor& D = Bound.Desc;
+	OutLines.Add(FString::Printf(TEXT("  descrittore: %s%s"), Source.IsEmpty() ? TEXT("nessuno") : *Source,
+		D.bAutomatic ? TEXT(" (automatico, dai nomi delle parti: un aiuto, non una garanzia)") : TEXT("")));
+	const auto PartName = [&Rig](const std::vector<int32_t>& Parts, size_t Index) -> FString
+	{
+		const int32_t Part = Index < Parts.size() ? Parts[Index] : -1;
+		return Part >= 0 && static_cast<size_t>(Part) < Rig.Parts.size() ? ToFString(Rig.Parts[static_cast<size_t>(Part)].Name) : FString(TEXT("(manca)"));
+	};
+	for (size_t Index = 0; Index < D.Articulations.size(); ++Index)
+	{
+		const FDescArticulation& A = D.Articulations[Index];
+		FString From;
+		if (A.Source == EArticulationSource::Dis)
+		{
+			const FString ClassName = ToFString(DisPartClassName(A.Id));
+			From = ClassName.IsEmpty() ? FString::Printf(TEXT("DIS %u"), A.Id) : FString::Printf(TEXT("DIS %u (%s)"), A.Id, *ClassName);
+		}
+		else if (A.Source == EArticulationSource::Cigi) { From = FString::Printf(TEXT("CIGI %u"), A.Id); }
+		else { From = FString::Printf(TEXT("'%s'"), *ToFString(A.Name)); }
+		OutLines.Add(FString::Printf(TEXT("  articolazione %s -> parte '%s', %s"), *From, *PartName(Bound.ArticulationPart, Index),
+			A.bAnyMotion ? TEXT("gli assi che arrivano") : *ToFString(MotionName(A.Motion))));
+	}
+	for (size_t Index = 0; Index < D.Procedural.size(); ++Index)
+	{
+		const FDescProcedural& P = D.Procedural[Index];
+		const TCHAR* When = P.When == EProceduralWhen::Engine ? TEXT("con il motore acceso") : P.When == EProceduralWhen::Moving ? TEXT("quando si muove") : TEXT("sempre");
+		FString What;
+		if (P.Type == EProceduralType::Rotor)
+		{
+			What = FString::Printf(TEXT("rotore, %.0f giri/min"), P.Rpm);
+			if (Visual && Index < Visual->Drive.ProceduralRpm.size()) { What += FString::Printf(TEXT(" (adesso %.0f)"), Visual->Drive.ProceduralRpm[Index]); }
+		}
+		else if (P.Type == EProceduralType::Wheel) { What = FString::Printf(TEXT("ruota, raggio %.2f m"), P.Radius); }
+		else { What = FString::Printf(TEXT("sterzo, passo %.2f m, al piu' %.0f gradi"), P.Wheelbase, P.MaxAngle); }
+		OutLines.Add(FString::Printf(TEXT("  regola su '%s': %s, %s, %s"), *PartName(Bound.ProceduralPart, Index), *What, *ToFString(MotionName(P.Motion)), When));
+	}
+	for (size_t Index = 0; Index < D.Curves.size(); ++Index)
+	{
+		const FDescCurve& C = D.Curves[Index];
+		const bool bPlaying = Visual && Index < Visual->Drive.Curves.size() && Visual->Drive.Curves[Index].bActive;
+		OutLines.Add(FString::Printf(TEXT("  curva '%s' su '%s': %s, %.1f s%s (geo.Entities.Curve)"), *ToFString(C.Name), *PartName(Bound.CurvePart, Index),
+			*ToFString(MotionName(C.Motion)), C.Curve.Duration(), bPlaying ? TEXT(", gira") : TEXT("")));
+	}
+	for (size_t Index = 0; Index < D.Sequences.size(); ++Index)
+	{
+		const FDescSequence& S = D.Sequences[Index];
+		const bool bFound = Index < Bound.SequenceSwitch.size() && Bound.SequenceSwitch[Index] >= 0;
+		OutLines.Add(FString::Printf(TEXT("  sequenza '%s': %s%s"), *ToFString(S.Name), S.bEnabled ? TEXT("accesa") : TEXT("spenta"),
+			bFound ? TEXT("") : TEXT(" (non c'e' nel modello)")));
+	}
+	for (size_t Index = 0; Index < D.AttachPoints.size(); ++Index)
+	{
+		const FDescAttachPoint& A = D.AttachPoints[Index];
+		FString Carried;
+		for (int32 StoreIndex = 0; Visual && StoreIndex < Visual->Stores.Num(); ++StoreIndex)
+		{
+			const FVisual::FStoreVisual& Store = Visual->Stores[StoreIndex];
+			if (Store.AttachPoint == static_cast<int32>(Index)) { Carried = FString::Printf(TEXT(", porta %s%s"), *ToFString(Store.Kind.Text()), Store.bBuilt ? TEXT("") : TEXT(" (in lettura)")); }
+		}
+		OutLines.Add(FString::Printf(TEXT("  attacco '%s': stazione %u, parte '%s'%s"), *ToFString(A.Name), A.Station, *PartName(Bound.AttachPart, Index), *Carried));
+	}
+	for (size_t Index = 0; Index < D.Cables.size(); ++Index)
+	{
+		const FDescCable& C = D.Cables[Index];
+		const double Length = Index < Bound.CableLength.size() ? Bound.CableLength[Index] : 0.0;
+		OutLines.Add(FString::Printf(TEXT("  cavo '%s': da '%s' a '%s', lungo %.1f m, %d segmenti"), *ToFString(C.Name), *ToFString(C.From.Part),
+			*ToFString(C.To.Part), Length, C.Segments));
+	}
+	for (const std::string& Warning : Bound.Warnings) { OutLines.Add(TEXT("  avviso del descrittore: ") + ToFString(Warning)); }
+	if (!Visual) { return; }
+	// Le parti che si muovono attorno al perno (non i DOF): il moto di adesso.
+	for (size_t Index = 0; Index < Rig.Parts.size() && Index < Visual->RigState.Extra.size(); ++Index)
+	{
+		const FPartPose& Moved = Visual->RigState.Extra[Index];
+		if (Moved.IsZero()) { continue; }
+		OutLines.Add(FString::Printf(TEXT("  parte '%s': imbardata %.1f, beccheggio %.1f, rollio %.1f, x %.2f, y %.2f, z %.2f"),
+			*ToFString(Rig.Parts[Index].Name), Moved.Value[0], Moved.Value[1], Moved.Value[2], Moved.Value[3], Moved.Value[4], Moved.Value[5]));
+	}
+	for (const FArticulationValue& V : Visual->Drive.Commanded)
+	{
+		const FString Key = V.Source == EArticulationSource::Name ? FString::Printf(TEXT("'%s'"), *ToFString(V.Name))
+			: FString::Printf(TEXT("%s %u"), *ToFString(ArticulationSourceName(V.Source)), V.Id);
+		OutLines.Add(FString::Printf(TEXT("  a mano: %s %s = %.2f%s"), *Key, *ToFString(MotionName(V.Motion)), V.Value, V.bRate ? TEXT(" al secondo") : TEXT("")));
+	}
 }

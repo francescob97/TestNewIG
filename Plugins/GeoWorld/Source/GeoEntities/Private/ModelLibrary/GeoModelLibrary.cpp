@@ -2,6 +2,7 @@
 
 #include "GeoCoreModule.h"
 #include "Imagery/GeoRuntimeTexture.h"
+#include "Models/ModelDescriptor.h"
 #include "Models/ModelLoader.h"
 #include "Models/SgiImage.h"
 #include "Tiles/ImageTileFormat.h"
@@ -195,6 +196,7 @@ TSharedPtr<FGeoModelLibrary::FCooked, ESPMode::ThreadSafe> FGeoModelLibrary::Coo
 
 	const Models::FFileAccess Files = FileAccess();
 	const std::function<bool(const std::string&, std::vector<uint8_t>&)> ReadBytes = Files.Read;
+	const std::function<bool(const std::string&)> FileExists = Files.Exists;
 	Models::FModel Model;
 	std::string Error;
 	Models::FLoadOptions Load;
@@ -205,8 +207,45 @@ TSharedPtr<FGeoModelLibrary::FCooked, ESPMode::ThreadSafe> FGeoModelLibrary::Coo
 		Out->Seconds = FPlatformTime::Seconds() - Start;
 		return Out;
 	}
-	Models::FModelRig Rig = Models::BuildRig(Model, Options);
+	// Il descrittore: quello della regola, o quello accanto (<nome>.geoworld.json), o fatto dai nomi.
+	Models::FModelDescriptor Descriptor;
+	FString DescriptorSource = TEXT("automatico (dai nomi delle parti)");
+	{
+		const std::string ModelPath = ToUtf8(Path);
+		const std::string Beside = Models::DescriptorPathBeside(ModelPath);
+		const std::string Found = Options.DescriptorFile.empty()
+			? (FileExists(Beside) ? Beside : std::string())
+			: Models::ResolveReferencedFile(Options.DescriptorFile, Models::DirectoryOf(ModelPath), Files, ByName);
+		bool bRead = false;
+		std::vector<uint8_t> Text;
+		if (!Found.empty() && ReadBytes(Found, Text))
+		{
+			std::string DescriptorError;
+			if (Models::ParseModelDescriptor(std::string(Text.begin(), Text.end()), Descriptor, DescriptorError))
+			{
+				bRead = true;
+				DescriptorSource = FromUtf8(Found);
+			}
+			else
+			{
+				Out->Warnings.Add(FString::Printf(TEXT("descrittore %s: %s (si usa quello automatico)"), *FromUtf8(Found), *FromUtf8(DescriptorError)));
+			}
+		}
+		else if (!Options.DescriptorFile.empty())
+		{
+			Out->Warnings.Add(FString::Printf(TEXT("il descrittore '%s' non c'e' (si usa quello automatico)"), *FromUtf8(Options.DescriptorFile)));
+		}
+		if (!bRead) { Descriptor = Models::AutoDescriptor(Model); }
+	}
+	Models::FRigOptions RigOptions = Options;
+	for (const std::string& Name : Descriptor.NamedParts()) { RigOptions.KeepNodes.push_back(Name); }
+	Models::FModelRig Rig = Models::BuildRig(Model, RigOptions);
 	for (const std::string& Warning : Rig.Warnings) { Out->Warnings.Add(FromUtf8(Warning)); }
+	// Agganciato prima di condividere il rig: i perni del descrittore si scrivono nelle parti.
+	Models::FBoundDescriptor Bound = Models::BindDescriptor(Descriptor, Rig);
+	for (const std::string& Warning : Bound.Warnings) { Out->Warnings.Add(TEXT("descrittore: ") + FromUtf8(Warning)); }
+	Out->Descriptor = MakeShared<const Models::FBoundDescriptor, ESPMode::ThreadSafe>(MoveTemp(Bound));
+	Out->DescriptorSource = DescriptorSource;
 
 	// Le texture: decodificate, in BGRA, con le mipmap. Quelle DENTRO il modello (glTF)
 	// hanno gia' i loro byte: si decodificano e poi si tolgono dal rig (non servono piu').
@@ -320,6 +359,8 @@ void FGeoModelLibrary::Finish(FCooked& Cooked)
 	if (Model.State != EGeoModelState::Loading) { return; }
 	Model.LoadSeconds = Cooked.Seconds;
 	Model.Warnings = Cooked.Warnings;
+	Model.Descriptor = Cooked.Descriptor;
+	Model.DescriptorSource = Cooked.DescriptorSource;
 	if (!Cooked.Error.IsEmpty() || !Cooked.Rig.IsValid())
 	{
 		Model.State = EGeoModelState::Failed;

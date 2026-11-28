@@ -30,6 +30,7 @@
 
 #include "Models/ModelFiles.h"
 #include "Models/ModelRig.h"
+#include "Models/RigDrive.h"
 
 #include <cstdint>
 #include <string>
@@ -50,6 +51,10 @@ struct FGeoLoadedModel
 	FString Path;
 	FString Error;
 	TSharedPtr<const GeoWorld::Models::FModelRig, ESPMode::ThreadSafe> Rig;
+	/** Il descrittore (dal file accanto, dalla regola, o automatico dai nomi), agganciato al rig. */
+	TSharedPtr<const GeoWorld::Models::FBoundDescriptor, ESPMode::ThreadSafe> Descriptor;
+	/** Da dove viene il descrittore: il file, o "automatico". */
+	FString DescriptorSource;
 	/** Una mesh per parte del rig (vuota se la parte non ha geometria). */
 	TArray<TStrongObjectPtr<UStaticMesh>> PartMeshes;
 	/** Un materiale per materiale del rig. */
@@ -118,6 +123,8 @@ private:
 		uint32 Generation = 0;
 		FString Error;
 		TSharedPtr<const GeoWorld::Models::FModelRig, ESPMode::ThreadSafe> Rig;
+		TSharedPtr<const GeoWorld::Models::FBoundDescriptor, ESPMode::ThreadSafe> Descriptor;
+		FString DescriptorSource;
 		TArray<FCookedTexture> Textures;
 		TArray<FString> Warnings;
 		double Seconds = 0.0;

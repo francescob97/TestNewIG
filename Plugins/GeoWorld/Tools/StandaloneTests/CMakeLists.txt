@@ -227,3 +227,15 @@ else()
 endif()
 add_test(NAME geogltf COMMAND geogltf_tests
 	${CMAKE_CURRENT_SOURCE_DIR}/../../Source/GeoTiles/TestData/blender_tank.glb)
+
+# --- Modelli, M3: le articolazioni (descrittore, DIS/CIGI, regole, curve, catenaria) ---
+add_executable(geoarticulation_tests geoarticulation_main.cpp)
+target_include_directories(geoarticulation_tests PRIVATE ${GEOENTITIES_DIR}/Public ${GEOCORE_DIR}/Public)
+if (MSVC)
+	target_compile_options(geoarticulation_tests PRIVATE /W4)
+else()
+	target_compile_options(geoarticulation_tests PRIVATE -Wall -Wextra -Werror=shadow -O2)
+endif()
+add_test(NAME geoarticulation COMMAND geoarticulation_tests
+	${CMAKE_CURRENT_SOURCE_DIR}/../../Source/GeoTiles/TestData/blender_tank.glb
+	${CMAKE_CURRENT_SOURCE_DIR}/../../Source/GeoTiles/TestData/blender_tank.geoworld.json)

@@ -45,6 +45,9 @@
 //        anim A           un'animazione del file (glTF: nome o numero) che
 //                         gira sempre, in loop (un radar, un rotore, uno che
 //                         cammina)
+//        desc F           il descrittore del modello (articolazioni, regole,
+//                         cavi: Models/ModelDescriptor.h), se non e' quello
+//                         accanto al file (<nome>.geoworld.json)
 //
 //  La REGOLA DI RIPIEGO: se nessuna regola del file vale, si usa la tabella
 //  di serie (una forma per dominio) e lo si DICE (bFallback): un'entita'
@@ -389,6 +392,12 @@ namespace GeoWorld::Entities
 					(Key == "up" ? bUp : bForward) = true;
 					I += 2;
 				}
+				else if (Key == "desc")
+				{
+					if (I + 1 >= Words.size()) { Error = "'desc' vuole il file del descrittore (.geoworld.json)"; return false; }
+					Out.DescriptorFile = Words[I + 1];
+					I += 2;
+				}
 				else if (Key == "anim")
 				{
 					if (I + 1 >= Words.size()) { Error = "'anim' vuole il nome (o il numero) di un'animazione del file"; return false; }
@@ -397,7 +406,7 @@ namespace GeoWorld::Entities
 				}
 				else
 				{
-					Error = "dopo il file: scale, yaw, offset, up, forward, anim (non '" + Key + "')";
+					Error = "dopo il file: scale, yaw, offset, up, forward, anim, desc (non '" + Key + "')";
 					return false;
 				}
 			}

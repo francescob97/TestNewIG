@@ -13,12 +13,22 @@
 //
 //  Il secondo argomento (facoltativo) e' la cartella dove cercare le texture
 //  per nome, come fa geo.Entities.ModelFolder.
+//
+//  Il DESCRITTORE (docs/modelli-design.md, sezione 14): quello accanto al
+//  modello (carro.flt -> carro.geoworld.json) o, se manca, quello automatico
+//  dai nomi delle parti. Si stampa che cosa risponde a DIS e CIGI, le regole,
+//  le curve, i punti di attacco, i cavi, e gli avvisi (una parte che non c'e').
+//  Il rig si fa come in Unreal: con le parti che il descrittore nomina.
 // =============================================================================
+#include "Models/ModelDescriptor.h"
 #include "Models/ModelLoader.h"
 #include "Models/ModelRig.h"
+#include "Models/RigDrive.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
+#include <functional>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -54,6 +64,71 @@ static void PrintNode(const FModel& Model, int32_t Index, int Depth)
 	std::printf("\n");
 	if (Depth > 40) { return; }
 	for (const int32_t Child : N.Children) { PrintNode(Model, Child, Depth + 1); }
+}
+
+static std::string PartNameAt(const FModelRig& Rig, const std::vector<int32_t>& Parts, size_t Index)
+{
+	const int32_t Part = Index < Parts.size() ? Parts[Index] : -1;
+	return Part >= 0 && static_cast<size_t>(Part) < Rig.Parts.size() ? "'" + Rig.Parts[static_cast<size_t>(Part)].Name + "'" : std::string("(MANCA)");
+}
+
+static void PrintDescriptor(const FModelRig& Rig, const FBoundDescriptor& Bound, const std::string& Source)
+{
+	const FModelDescriptor& D = Bound.Desc;
+	std::printf("\nIl descrittore: %s\n", Source.c_str());
+	if (D.IsEmpty()) { std::printf("  vuoto: niente si muove da solo, e i protocolli non hanno parti a cui arrivare\n"); }
+	for (size_t I = 0; I < D.Articulations.size(); ++I)
+	{
+		const FDescArticulation& A = D.Articulations[I];
+		if (A.Source == EArticulationSource::Name) { std::printf("  articolazione '%s'", A.Name.c_str()); }
+		else
+		{
+			const char* ClassName = A.Source == EArticulationSource::Dis ? DisPartClassName(A.Id) : "";
+			std::printf("  articolazione %s %u%s%s%s", ArticulationSourceName(A.Source), A.Id, *ClassName ? " (" : "", ClassName, *ClassName ? ")" : "");
+		}
+		std::printf(" -> parte %s, %s", PartNameAt(Rig, Bound.ArticulationPart, I).c_str(), A.bAnyMotion ? "gli assi che arrivano" : MotionName(A.Motion));
+		if (A.Sign < 0.0) { std::printf(", segno -"); }
+		if (A.Scale != 1.0) { std::printf(", scala %.3g", A.Scale); }
+		if (A.Offset != 0.0) { std::printf(", piu' %.3g", A.Offset); }
+		if (A.bLimits) { std::printf(", da %.1f a %.1f", A.Min, A.Max); }
+		if (A.bPivot) { std::printf(", perno %.2f %.2f %.2f m", A.Pivot[0], A.Pivot[1], A.Pivot[2]); }
+		std::printf("\n");
+	}
+	for (size_t I = 0; I < D.Procedural.size(); ++I)
+	{
+		const FDescProcedural& P = D.Procedural[I];
+		const char* When = P.When == EProceduralWhen::Engine ? "con il motore acceso" : P.When == EProceduralWhen::Moving ? "quando si muove" : "sempre";
+		std::printf("  regola su %s: ", PartNameAt(Rig, Bound.ProceduralPart, I).c_str());
+		if (P.Type == EProceduralType::Rotor) { std::printf("rotore, %.0f giri/min", P.Rpm); }
+		else if (P.Type == EProceduralType::Wheel) { std::printf("ruota, raggio %.2f m", P.Radius); }
+		else { std::printf("sterzo, passo %.2f m, al piu' %.0f gradi", P.Wheelbase, P.MaxAngle); }
+		std::printf(", %s, %s\n", MotionName(P.Motion), When);
+	}
+	for (size_t I = 0; I < D.Curves.size(); ++I)
+	{
+		const FDescCurve& C = D.Curves[I];
+		std::printf("  curva '%s' su %s: %s, %zu chiavi, %.2f s\n", C.Name.c_str(), PartNameAt(Rig, Bound.CurvePart, I).c_str(), MotionName(C.Motion),
+			C.Curve.Keys.size(), C.Curve.Duration());
+	}
+	for (size_t I = 0; I < D.Sequences.size(); ++I)
+	{
+		const FDescSequence& S = D.Sequences[I];
+		std::printf("  sequenza '%s': %s%s\n", S.Name.c_str(), S.bEnabled ? "accesa" : "spenta",
+			I < Bound.SequenceSwitch.size() && Bound.SequenceSwitch[I] >= 0 ? "" : " (NON C'E' nel modello)");
+	}
+	for (size_t I = 0; I < D.AttachPoints.size(); ++I)
+	{
+		const FDescAttachPoint& A = D.AttachPoints[I];
+		std::printf("  attacco '%s': stazione %u, parte %s, %.2f %.2f %.2f m\n", A.Name.c_str(), A.Station, PartNameAt(Rig, Bound.AttachPart, I).c_str(),
+			A.Position[0], A.Position[1], A.Position[2]);
+	}
+	for (size_t I = 0; I < D.Cables.size(); ++I)
+	{
+		const FDescCable& C = D.Cables[I];
+		std::printf("  cavo '%s': da '%s' a '%s', lungo %.2f m, %d segmenti, raggio %.3f m\n", C.Name.c_str(), C.From.Part.c_str(), C.To.Part.c_str(),
+			I < Bound.CableLength.size() ? Bound.CableLength[I] : 0.0, C.Segments, C.Radius);
+	}
+	for (const std::string& Warning : Bound.Warnings) { std::printf("  AVVISO: %s\n", Warning.c_str()); }
 }
 
 int main(int ArgCount, char** Arguments)
@@ -127,7 +202,26 @@ int main(int ArgCount, char** Arguments)
 		std::printf("\n");
 	}
 
-	const FModelRig Rig = BuildRig(Model);
+	// Il descrittore, come lo cerca la libreria dei modelli: accanto al modello, o automatico.
+	FModelDescriptor Descriptor;
+	std::string DescriptorSource = "automatico (dai nomi delle parti: un aiuto, non una garanzia)";
+	{
+		const std::string Beside = DescriptorPathBeside(Path);
+		std::vector<uint8_t> Text;
+		const std::function<bool(const std::string&, std::vector<uint8_t>&)> ReadFile = Files.Read;
+		bool bRead = false;
+		if (ReadFile(Beside, Text))
+		{
+			std::string DescriptorError;
+			if (ParseModelDescriptor(std::string(Text.begin(), Text.end()), Descriptor, DescriptorError)) { DescriptorSource = Beside; bRead = true; }
+			else { std::printf("  ERRORE nel descrittore %s: %s (si usa quello automatico)\n", Beside.c_str(), DescriptorError.c_str()); }
+		}
+		if (!bRead) { Descriptor = AutoDescriptor(Model); }
+	}
+	FRigOptions RigOptions;
+	RigOptions.KeepNodes = Descriptor.NamedParts();
+	FModelRig Rig = BuildRig(Model, RigOptions);
+	const FBoundDescriptor Bound = BindDescriptor(Descriptor, Rig);
 	std::printf("\nIl rig (assi dell'attore: X avanti, Y destra, Z alto; metri):\n");
 	std::printf("  %zu parti, %zu DOF, %zu animate, %zu switch/sequenze, %zu triangoli\n", Rig.Parts.size(), Rig.DofCount(), Rig.AnimatedCount(),
 		Rig.Switches.size(), Rig.TriangleCount());
@@ -166,6 +260,21 @@ int main(int ArgCount, char** Arguments)
 		if (P.Parent >= 0) { std::printf(", dentro [%d]", P.Parent); }
 		if (!P.Switches.empty()) { std::printf(", se lo switch %d mostra il figlio %d", P.Switches.back().Switch, P.Switches.back().Child); }
 		if (!P.Lods.empty()) { std::printf(", da %.0f a %.0f m", P.Lods.back().Near, P.Lods.back().Far); }
+		if (P.bArticulated) { std::printf(", ARTICOLATA (perno %.2f %.2f %.2f m, nel sistema della parte)", P.Pivot[0], P.Pivot[1], P.Pivot[2]); }
+		if (P.bHasBounds)
+		{
+			// Il contenitore nel sistema della radice, a riposo: le coordinate da scrivere nel descrittore (perni, attacchi).
+			const FAffine ToRoot = PartToRoot(Rig, DefaultRigState(Rig), static_cast<int32_t>(I));
+			double Low[3] = { 1e300, 1e300, 1e300 }, High[3] = { -1e300, -1e300, -1e300 };
+			for (int Corner = 0; Corner < 8; ++Corner)
+			{
+				const double Local[3] = { (Corner & 1) ? P.BoundsMax[0] : P.BoundsMin[0], (Corner & 2) ? P.BoundsMax[1] : P.BoundsMin[1], (Corner & 4) ? P.BoundsMax[2] : P.BoundsMin[2] };
+				double Root[3];
+				ToRoot.ApplyPoint(Local, Root);
+				for (int K = 0; K < 3; ++K) { Low[K] = std::min(Low[K], Root[K]); High[K] = std::max(High[K], Root[K]); }
+			}
+			std::printf("\n        nella radice: avanti %.2f..%.2f, destra %.2f..%.2f, alto %.2f..%.2f", Low[0], High[0], Low[1], High[1], Low[2], High[2]);
+		}
 		std::printf("\n");
 	}
 	if (!Rig.Animations.empty())
@@ -177,5 +286,6 @@ int main(int ArgCount, char** Arguments)
 			std::printf("  %zu  '%s': %.2f s, %zu canali\n", I, A.Name.c_str(), A.Duration, A.Channels.size());
 		}
 	}
+	PrintDescriptor(Rig, Bound, DescriptorSource);
 	return 0;
 }

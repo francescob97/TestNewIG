@@ -56,7 +56,15 @@ Il progetto `TestNewIG` e' un guscio vuoto: tutto il codice vive in
       `anim` nella tabella), e `geoworld convert-models` (`.ive` con osgconv,
       `.fbx`/`.blend`/`.dae`... con FBX2glTF o Blender); provato anche con un
       carro fatto in Blender *(`docs/modelli-design.md`, sezione 13)*.
-      Poi articolazioni (M3), termica per i sensori (M4), collisioni (M5),
+      **Il terzo pezzo (M3)**: le articolazioni. Un descrittore per modello
+      (`<modello>.geoworld.json`, o automatico dai nomi) dice chi muove le
+      parti: i parametri articolati di DIS (classe + metrica, anche le
+      velocita'), le parti di CIGI, regole (rotori, ruote, sterzo), curve
+      (il carrello, il rinculo), sequenze di OpenFlight che girano, cavi a
+      catenaria, stazioni con i carichi; `geo.Entities.Articulate`,
+      `geo.Entities.Curve`, `geo.Entities.Store` *(`docs/modelli-design.md`,
+      sezione 14)*.
+      Poi termica per i sensori (M4), collisioni (M5),
       danno (M6), luci ed effetti (M7); poi CIGI, DIS, HLA
 - [x] **Fase 8** — strade, ferrovie e piste da OpenStreetMap, dipinte da lontano e
       **3D da vicino** *(`docs/fase8-design.md`, prova: `docs/fase8-verifica.md`,
@@ -180,6 +188,8 @@ cmake --build build
 ./build/geomodels_tests      # 48 test  -- modelli: matrici e assi dei formati, immagini SGI, ricerca delle texture, OBJ con MTL, OpenFlight (un carro scritto byte per byte: DOF, switch, LOD, sequenza, mesh, istanze, riferimento esterno), il rig (triangoli girati, UV, gli angoli dei DOF), i formati da convertire, le regole 'file'
 ./build/geogltf_tests Plugins/GeoWorld/Source/GeoTiles/TestData/blender_tank.glb
                              # 50 test  -- glTF: JSON, quaternioni e curve, .gltf e .glb costruiti byte per byte (assi, UV, colori lineari, PBR, texture dentro il file, animazioni, scheletro, interi quantizzati, strisce, sparse), i file sbagliati, un .glb scritto da Blender
+./build/geoarticulation_tests Plugins/GeoWorld/Source/GeoTiles/TestData/blender_tank.glb Plugins/GeoWorld/Source/GeoTiles/TestData/blender_tank.geoworld.json
+                             # 44 test  -- articolazioni: convenzioni DIS/OpenFlight, DOF e parti tenute, velocita' integrate, rotori/ruote/sterzo, curve, sequenze, catenaria, attacchi e cavi, il descrittore (letto, sbagliato, automatico), il registro, il descrittore d'esempio sul carro di Blender
 ./build/geomodel_info <modello> [cartella]   # cosa c'e' dentro un .flt, .obj, .gltf, .glb, senza Unreal
 
 ./Plugins/GeoWorld/Tools/CheckSourceDiscipline.sh
@@ -197,7 +207,7 @@ la build unity (nomi che si scontrano, globali nascosti, include che arrivano
 da un altro file), metodi inesistenti chiamati sulle nostre classi, nomi che in
 Unreal sono macro (`PI`).
 
-882 test C++ in totale, piu' 269 test Python della pipeline.
+926 test C++ in totale, piu' 269 test Python della pipeline.
 
 **Dopo la prima prova su Torino** (materiale, scene Sentinel, prestazioni): `docs/prova-torino.md`.
 **Dopo la seconda** (troppi triangoli, RAM): `docs/prova-torino-2.md`.

@@ -4,7 +4,7 @@
 > Non modificarlo a mano: i controlli statici (`CheckSourceDiscipline.sh`, regola 7)
 > dicono quando e' indietro. In Unreal lo stesso elenco lo da' `geo.Help`.
 
-**172 comandi** in 14 gruppi.
+**175 comandi** in 14 gruppi.
 
 ## Come si usano
 
@@ -55,7 +55,7 @@
 - [Gli edifici](#gli-edifici) — `geo.Buildings.*`, 9 comandi
 - [Il cielo](#il-cielo) — `geo.Sky.*`, 18 comandi
 - [La camera di volo](#la-camera-di-volo) — `geo.Fly.*`, 2 comandi
-- [Entities](#entities) — `geo.Entities.*`, 16 comandi
+- [Entities](#entities) — `geo.Entities.*`, 19 comandi
 - [Lights](#lights) — `geo.Lights.*`, 11 comandi
 
 ## Generale
@@ -304,9 +304,12 @@ Solo in Play: velocita' proporzionale alla quota.
 | `geo.Entities.ModelFolder [cartella]` | la cartella dei modelli (anche fuori dal progetto): le regole 'file' della tabella partono da qui, le texture si cercano qui per nome. I modelli si rileggono. |
 | `geo.Entities.ModelInfo <file>` | legge un modello (.flt, .obj, .gltf, .glb) e dice cosa c'e': misure, DOF e loro limiti, switch, animazioni, texture trovate e no, avvisi. Senza argomenti, i modelli gia' letti. |
 | `geo.Entities.ReloadModels` | Rilegge dal disco tutti i modelli da file (dopo averli cambiati), e rifa' gli attori. |
-| `geo.Entities.Dof <entita'> [dof] [imbardata] [beccheggio] [rollio] [x y z]` | muove una parte del modello (gradi di OpenFlight: imbardata positiva a SINISTRA; metri), nei limiti del modello. Senza dof: l'elenco di DOF, switch e animazioni. |
+| `geo.Entities.Dof <entita'> [dof] [imbardata] [beccheggio] [rollio] [x y z]` | muove una parte del modello (gradi di OpenFlight: imbardata positiva a SINISTRA; metri), nei limiti del modello; e' la base, le articolazioni si sommano. Senza dof: l'elenco di DOF, switch, animazioni e il descrittore (articolazioni, regole, curve, attacchi, cavi). |
 | `geo.Entities.Switch <entita'> <switch> <maschera>` | sceglie la maschera di uno switch del modello (es. il danno: 0 intatto, 1 distrutto; dipende dal modello). |
 | `geo.Entities.Animation <entita'> [animazione\|stop\|reset] [loop\|once] [velocita']` | fa girare un'animazione del modello (glTF: per nome o numero; default in loop, velocita' 1; negativa: all'indietro). Senza animazione: l'elenco. |
+| `geo.Entities.Articulate <entita'> <dis:tipo\|cigi:id\|articolazione\|parte\|reset> [valori...]` | un'articolazione a mano, come se arrivasse da un protocollo (convenzione di DIS: gradi, imbardata a DESTRA; metri). dis:4107 30 = torretta a 30 gradi; cigi:2 e una parte: imbardata beccheggio rollio x y z. Si somma alle regole e sostituisce il protocollo sulla stessa voce; reset toglie tutto. |
+| `geo.Entities.Curve <entita'> <curva> [reverse\|stop] [velocita']` | fa partire una curva del descrittore (il carrello che scende in 8 s; reverse: risale), o la ferma dov'e'. |
+| `geo.Entities.Store <entita'> <stazione> <tipo\|none> \| <entita'> reset` | mette un carico su una stazione (tipo di DIS, es. 2.1.225.1.1: il modello dalla tabella), la vuota (none), o torna ai carichi dei protocolli (reset). Serve un punto di attacco nel descrittore. |
 
 ## Lights
 
@@ -343,7 +346,7 @@ Non sono di GeoWorld, ma la documentazione li usa spesso.
 | File | Comandi |
 |---|---|
 | `Plugins/GeoWorld/Source/GeoCore/Private/GeoCoreModule.cpp` | 10 |
-| `Plugins/GeoWorld/Source/GeoEntities/Private/GeoEntitiesModule.cpp` | 16 |
+| `Plugins/GeoWorld/Source/GeoEntities/Private/GeoEntitiesModule.cpp` | 19 |
 | `Plugins/GeoWorld/Source/GeoRender/Private/GeoRenderModule.cpp` | 134 |
 | `Plugins/GeoWorld/Source/GeoTiles/Private/GeoTilesModule.cpp` | 10 |
 | `Plugins/GeoWorld/Source/GeoWorldEditor/Private/GeoTerrainMaterialFactory.cpp` | 1 |

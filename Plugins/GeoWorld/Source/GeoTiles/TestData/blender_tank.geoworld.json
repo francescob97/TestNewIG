@@ -1,0 +1,21 @@
+{
+  "comment": "Il descrittore del carro di prova (blender_tank.glb): docs/modelli-design.md, sezione 14. Coordinate del rig: avanti, destra, alto, metri (geomodel_info le stampa per ogni parte).",
+  "articulations": [
+    { "dis": 4096, "part": "torretta" },
+    { "dis": 4416, "part": "canna", "motion": "pitch", "min": -8, "max": 20, "pivot": [1.0, 0.0, 1.9] },
+    { "cigi": 1, "part": "torretta" },
+    { "cigi": 2, "part": "canna", "pivot": [1.0, 0.0, 1.9] }
+  ],
+  "curves": [
+    { "name": "rinculo", "part": "canna", "motion": "x",
+      "keys": [[0, 0], [0.06, -0.45], [0.8, 0]], "interpolation": "smooth" }
+  ],
+  "attach_points": [
+    { "name": "mitragliatrice", "station": 1, "part": "torretta", "position": [0.2, 0.55, 2.3] }
+  ],
+  "cables": [
+    { "name": "antenna", "from": { "part": "torretta", "position": [-0.9, 0.6, 2.3] },
+      "to": { "part": "root", "position": [-2.9, 0.9, 1.5] }, "sag": 0.15, "segments": 12, "radius": 0.012,
+      "color": [30, 30, 30, 255] }
+  ]
+}

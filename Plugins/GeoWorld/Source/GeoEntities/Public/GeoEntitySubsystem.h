@@ -44,6 +44,7 @@
 #include "Entities/EntityModels.h"
 #include "Entities/EntityRegistry.h"
 #include "Models/ModelRig.h"
+#include "Models/RigDrive.h"
 #include "Sources/GeoEntitySource.h"
 
 #include "GeoEntitySubsystem.generated.h"
@@ -55,6 +56,7 @@ class UCanvas;
 class UMaterialInstanceDynamic;
 class UMaterialInterface;
 class USceneComponent;
+class UStaticMeshComponent;
 class UStaticMesh;
 struct FGeoLoadedModel;
 
@@ -148,6 +150,17 @@ public:
 	 * numero; "stop" la ferma dov'e', "reset" torna alla posa di riposo.
 	 */
 	bool SetEntityAnimation(const FString& Who, const FString& Animation, bool bLoop, double Speed, FString& OutMessage);
+	/**
+	 * Un'articolazione data a mano (convenzione di DIS: gradi, imbardata a
+	 * destra): "dis:4107" (tipo di parametro completo), "cigi:2", il nome di
+	 * un'articolazione del descrittore, o il nome di una parte (allora i
+	 * valori sono imbardata, beccheggio, rollio, x, y, z). "reset" toglie tutto.
+	 */
+	bool SetEntityArticulation(const FString& Who, const FString& What, const TArray<double>& Values, FString& OutMessage);
+	/** Fa partire (o all'indietro, o ferma) una curva del descrittore. */
+	bool PlayEntityCurve(const FString& Who, const FString& Curve, bool bReverse, bool bStop, double Speed, FString& OutMessage);
+	/** Mette (o toglie, con un tipo vuoto) un carico su una stazione, come farebbe DIS. */
+	bool SetEntityStore(const FString& Who, int32 Station, const FString& KindText, FString& OutMessage);
 	/** Vuota se i materiali dei modelli ci sono. */
 	FString GetModelMaterialProblem() const;
 
@@ -200,6 +213,24 @@ private:
 		bool bAnimationLoop = true;
 		/** Quella che la regola fa girare sempre ('anim' nella tabella). */
 		FString AutoAnimation;
+		/** Chi muove le parti (protocolli, comandi, regole, curve, sequenze): Models/RigDrive.h. */
+		GeoWorld::Models::FRigDrive Drive;
+		/** Il componente "Modello" (scala 100: sotto, tutto in metri). */
+		TWeakObjectPtr<USceneComponent> ModelRoot;
+		/** I segmenti di ogni cavo del descrittore. */
+		TArray<TArray<TWeakObjectPtr<UStaticMeshComponent>>> Cables;
+		/** I carichi sulle stazioni: chi, che modello, i componenti fatti. */
+		struct FStoreVisual
+		{
+			uint32 Station = 0;
+			GeoWorld::Entities::FEntityKind Kind;
+			int32 AttachPoint = -1;
+			TSharedPtr<FGeoLoadedModel> FileModel;
+			bool bBuilt = false;
+			TWeakObjectPtr<USceneComponent> Root;
+			TArray<TWeakObjectPtr<USceneComponent>> Components;
+		};
+		TArray<FStoreVisual> Stores;
 	};
 
 	struct FCandidate
@@ -228,8 +259,22 @@ private:
 	 * (nello spazio di Unreal), la visibilita' (switch, LOD).
 	 */
 	void ApplyRig(FVisual& Visual, const FVector* Camera) const;
-	/** Un passo dell'animazione che gira: la posa di adesso; alla fine (senza loop) si ferma. */
-	void AnimateVisual(FVisual& Visual, double Now) const;
+	/** Un passo dell'animazione che gira: la posa di adesso; alla fine (senza loop) si ferma. False se non c'e' niente da fare. */
+	bool AnimateVisual(FVisual& Visual, double Now) const;
+	/** Le parti mosse da protocolli, comandi, regole, curve, sequenze; poi animazioni, cavi, carichi. */
+	void DriveVisual(FVisual& Visual, const GeoWorld::Entities::FEntityRecord& Record, double Now);
+	/** I cavi del descrittore (fatti una volta, poi spostati). */
+	void BuildCables(AActor* Actor, FVisual& Visual);
+	void UpdateCables(FVisual& Visual) const;
+	/** I carichi: quelli che il record (o un comando) vuole, rispetto a quelli fatti. */
+	void SyncStores(AActor* Actor, FVisual& Visual, const GeoWorld::Entities::FEntityRecord& Record);
+	void UpdateStores(FVisual& Visual) const;
+	/**
+	 * Il descrittore di un modello (articolazioni, regole, curve, attacchi, cavi, avvisi), per
+	 * geo.Entities.Dof e geo.Entities.ModelInfo; con un'entita' (Visual) anche lo stato di adesso.
+	 */
+	static void DescribeDescriptor(const GeoWorld::Models::FModelRig& Rig, const GeoWorld::Models::FBoundDescriptor& Bound,
+		const FString& Source, const FVisual* Visual, TArray<FString>& OutLines);
 	/** L'entita' con questo nome (o numero) che ha un attore. */
 	FVisual* FindVisual(const FString& Who, FString& OutLabel);
 	const FVisual* FindVisual(const FString& Who, FString& OutLabel) const;
@@ -254,6 +299,8 @@ private:
 	TMap<FEntityKey, double> Distances;
 
 	TStrongObjectPtr<UStaticMesh> CubeMesh;
+	/** Il cilindro del motore (100 unita' di diametro e di altezza): i segmenti dei cavi. */
+	TStrongObjectPtr<UStaticMesh> CylinderMesh;
 	TStrongObjectPtr<UMaterialInterface> BaseMaterial;
 	/** Un materiale per fazione (0..3) e uno per i ripieghi (4). */
 	TStrongObjectPtr<UMaterialInstanceDynamic> ForceMaterials[5];
@@ -262,6 +309,11 @@ private:
 	TSharedPtr<FGeoModelLibrary> Library;
 	/** I problemi gia' detti nel registro (un'animazione della tabella che il modello non ha...): una volta sola. */
 	TSet<FString> ReportedProblems;
+	/** I carichi messi a mano (geo.Entities.Store), per entita': si aggiungono a quelli dei protocolli. */
+	TMap<FEntityKey, TArray<GeoWorld::Entities::FAttachedStore>> CommandedStores;
+	/** La camera dell'ultima scelta degli attori: la visibilita' delle sequenze fra una scelta e l'altra. */
+	FVector LastCamera = FVector::ZeroVector;
+	bool bHaveLastCamera = false;
 
 	double TimeoutSeconds = 5.0;
 	double ActorRadiusM = 30000.0;

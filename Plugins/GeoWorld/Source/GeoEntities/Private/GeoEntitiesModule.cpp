@@ -275,7 +275,7 @@ static FAutoConsoleCommandWithWorld GeoEntitiesReloadModelsCommand(
 // --- geo.Entities.Dof -------------------------------------------------------------
 static FAutoConsoleCommandWithWorldAndArgs GeoEntitiesDofCommand(
 	TEXT("geo.Entities.Dof"),
-	TEXT("geo.Entities.Dof <entita'> [dof] [imbardata] [beccheggio] [rollio] [x y z] - muove una parte del modello (gradi di OpenFlight: imbardata positiva a SINISTRA; metri), nei limiti del modello. Senza dof: l'elenco di DOF, switch e animazioni."),
+	TEXT("geo.Entities.Dof <entita'> [dof] [imbardata] [beccheggio] [rollio] [x y z] - muove una parte del modello (gradi di OpenFlight: imbardata positiva a SINISTRA; metri), nei limiti del modello; e' la base, le articolazioni si sommano. Senza dof: l'elenco di DOF, switch, animazioni e il descrittore (articolazioni, regole, curve, attacchi, cavi)."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& RawArgs, UWorld* World)
 	{
 		UGeoEntitySubsystem* Entities = GeoEntitiesConsole::Get(World);
@@ -355,6 +355,89 @@ static FAutoConsoleCommandWithWorldAndArgs GeoEntitiesAnimationCommand(
 		}
 		FString Message;
 		const bool bOk = Entities->SetEntityAnimation(Args[0], Args[1], bLoop, Speed, Message);
+		GeoEntitiesConsole::Report(Message, bOk ? FColor::Cyan : FColor::Red);
+	}));
+
+// --- geo.Entities.Articulate ------------------------------------------------------
+static FAutoConsoleCommandWithWorldAndArgs GeoEntitiesArticulateCommand(
+	TEXT("geo.Entities.Articulate"),
+	TEXT("geo.Entities.Articulate <entita'> <dis:tipo|cigi:id|articolazione|parte|reset> [valori...] - un'articolazione a mano, come se arrivasse da un protocollo (convenzione di DIS: gradi, imbardata a DESTRA; metri). dis:4107 30 = torretta a 30 gradi; cigi:2 e una parte: imbardata beccheggio rollio x y z. Si somma alle regole e sostituisce il protocollo sulla stessa voce; reset toglie tutto."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& RawArgs, UWorld* World)
+	{
+		UGeoEntitySubsystem* Entities = GeoEntitiesConsole::Get(World);
+		if (!Entities) { return; }
+		const TArray<FString> Args = GeoWorld::Console::QuotedArgs(RawArgs);
+		if (Args.Num() < 2)
+		{
+			GeoEntitiesConsole::Report(TEXT("Uso: geo.Entities.Articulate <entita'> <dis:tipo|cigi:id|articolazione|parte|reset> [valori...] (geo.Entities.Dof <entita'> per le voci)"), FColor::Red);
+			return;
+		}
+		TArray<double> Values;
+		for (int32 Index = 2; Index < Args.Num(); ++Index)
+		{
+			if (!Args[Index].IsNumeric())
+			{
+				GeoEntitiesConsole::Report(FString::Printf(TEXT("'%s' non e' un numero"), *Args[Index]), FColor::Red);
+				return;
+			}
+			Values.Add(FCString::Atod(*Args[Index]));
+		}
+		FString Message;
+		const bool bOk = Entities->SetEntityArticulation(Args[0], Args[1], Values, Message);
+		GeoEntitiesConsole::Report(Message, bOk ? FColor::Cyan : FColor::Red);
+	}));
+
+// --- geo.Entities.Curve -----------------------------------------------------------
+static FAutoConsoleCommandWithWorldAndArgs GeoEntitiesCurveCommand(
+	TEXT("geo.Entities.Curve"),
+	TEXT("geo.Entities.Curve <entita'> <curva> [reverse|stop] [velocita'] - fa partire una curva del descrittore (il carrello che scende in 8 s; reverse: risale), o la ferma dov'e'."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& RawArgs, UWorld* World)
+	{
+		UGeoEntitySubsystem* Entities = GeoEntitiesConsole::Get(World);
+		if (!Entities) { return; }
+		const TArray<FString> Args = GeoWorld::Console::QuotedArgs(RawArgs);
+		if (Args.Num() < 2)
+		{
+			GeoEntitiesConsole::Report(TEXT("Uso: geo.Entities.Curve <entita'> <curva> [reverse|stop] [velocita'] (geo.Entities.Dof <entita'> per le curve)"), FColor::Red);
+			return;
+		}
+		bool bReverse = false;
+		bool bStop = false;
+		double Speed = 1.0;
+		for (int32 Index = 2; Index < Args.Num(); ++Index)
+		{
+			if (Args[Index].Equals(TEXT("reverse"), ESearchCase::IgnoreCase) || Args[Index].Equals(TEXT("indietro"), ESearchCase::IgnoreCase)) { bReverse = true; }
+			else if (Args[Index].Equals(TEXT("stop"), ESearchCase::IgnoreCase)) { bStop = true; }
+			else if (Args[Index].IsNumeric() && FCString::Atod(*Args[Index]) > 0.0) { Speed = FCString::Atod(*Args[Index]); }
+			else
+			{
+				GeoEntitiesConsole::Report(FString::Printf(TEXT("'%s'? Dopo la curva: reverse, stop, o la velocita' (positiva, es. 2)"), *Args[Index]), FColor::Red);
+				return;
+			}
+		}
+		FString Message;
+		const bool bOk = Entities->PlayEntityCurve(Args[0], Args[1], bReverse, bStop, Speed, Message);
+		GeoEntitiesConsole::Report(Message, bOk ? FColor::Cyan : FColor::Red);
+	}));
+
+// --- geo.Entities.Store -----------------------------------------------------------
+static FAutoConsoleCommandWithWorldAndArgs GeoEntitiesStoreCommand(
+	TEXT("geo.Entities.Store"),
+	TEXT("geo.Entities.Store <entita'> <stazione> <tipo|none> | <entita'> reset - mette un carico su una stazione (tipo di DIS, es. 2.1.225.1.1: il modello dalla tabella), la vuota (none), o torna ai carichi dei protocolli (reset). Serve un punto di attacco nel descrittore."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& RawArgs, UWorld* World)
+	{
+		UGeoEntitySubsystem* Entities = GeoEntitiesConsole::Get(World);
+		if (!Entities) { return; }
+		const TArray<FString> Args = GeoWorld::Console::QuotedArgs(RawArgs);
+		const bool bReset = Args.Num() == 2 && Args[1].Equals(TEXT("reset"), ESearchCase::IgnoreCase);
+		if (!bReset && (Args.Num() < 3 || !Args[1].IsNumeric()))
+		{
+			GeoEntitiesConsole::Report(TEXT("Uso: geo.Entities.Store <entita'> <stazione> <tipo|none>, o geo.Entities.Store <entita'> reset"), FColor::Red);
+			return;
+		}
+		FString Message;
+		const bool bOk = bReset ? Entities->SetEntityStore(Args[0], 0, TEXT("reset"), Message)
+			: Entities->SetEntityStore(Args[0], FCString::Atoi(*Args[1]), Args[2], Message);
 		GeoEntitiesConsole::Report(Message, bOk ? FColor::Cyan : FColor::Red);
 	}));
 

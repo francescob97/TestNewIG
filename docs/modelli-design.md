@@ -342,8 +342,8 @@ dover avere. In ordine di quanto si faranno sentire:
 
 ## 11. La scaletta
 
-Ogni pezzo si verifica prima del successivo; l'ordine si può cambiare. M1 e
-M2 sono fatti: le sezioni 12 e 13 dicono cosa c'è.
+Ogni pezzo si verifica prima del successivo; l'ordine si può cambiare. M1,
+M2 e M3 sono fatti: le sezioni 12, 13 e 14 dicono cosa c'è.
 
 | | Pezzo | Si verifica con |
 |---|---|---|
@@ -630,3 +630,130 @@ M3: le articolazioni. La tabella che lega i parametri articolati di DIS e
 CIGI ai DOF e ai nodi dei modelli (con il segno degli angoli), le curve
 nostre, le regole procedurali (rotori, ruote, eliche), le sequenze di
 OpenFlight che girano, i cavi a catenaria, i carichi che si staccano.
+
+---
+
+## 14. Il terzo pezzo (M3): le articolazioni
+
+### 14.1 Dove sta
+
+| | |
+|---|---|
+| `GeoEntities/Public/Models/Articulation.h` | le convenzioni (`EMotion`, `FPartPose`, `ActorRotation`: imbardata a destra, beccheggio in su, rollio ala destra giù), da una posa ai valori di un DOF di OpenFlight (`PoseToDof`), il moto attorno a un perno (`PoseMotion`), le curve nostre (`FScalarCurve`: gradino, lineare, morbida), il fotogramma di una sequenza (`SequenceFrame`), la catenaria (`CatenaryPoints`, `CatenaryLengthFromSag`) |
+| `.../Models/ModelDescriptor.h` | il **descrittore** del modello (`<nome>.geoworld.json`): articolazioni, regole procedurali, curve, sequenze, punti di attacco, cavi; il lettore (`ParseModelDescriptor`), quello automatico dai nomi delle parti (`AutoDescriptor`), i parametri articolati di DIS (`DisMetricToMotion`) |
+| `.../Models/RigDrive.h` | chi muove le parti: `BindDescriptor` (i nomi diventano indici, i punti diventano punti delle parti), `DriveRig` (a ogni frame: protocolli, comandi, pose a mano, regole, curve, sequenze), `AttachPointToRoot`, `CableToRoot` |
+| `.../Models/ModelRig.h` | in più: le parti **tenute** perché il descrittore le nomina (`KeepNodes`, `bArticulated`, `Pivot`), il moto in più di ogni parte (`FRigState::Extra`), i tempi delle sequenze |
+| `.../Entities/EntityRegistry.h` | in più: le articolazioni dei protocolli per entità (a pezzi o complete), i carichi sulle stazioni, l'aspetto (danno, motore acceso, luci), l'aggancio a un'entità madre (CIGI) |
+| `.../Entities/EntityModels.h` | in più: `desc <file>` nelle regole `file` |
+| `GeoEntities/Private/ModelLibrary/GeoModelLibrary.cpp` | il descrittore si legge (o si fa automatico) e si aggancia al rig sul thread di lavoro, prima di condividerlo |
+| `GeoEntities/Public/GeoEntitySubsystem.h` | lo stato di guida per entità, i cavi, i carichi; `geo.Entities.Articulate`, `geo.Entities.Curve`, `geo.Entities.Store`; il descrittore in `geo.Entities.Dof` e `geo.Entities.ModelInfo` |
+| `Source/GeoTiles/TestData/blender_tank.geoworld.json` | il descrittore d'esempio del carro di Blender: torretta e canna per DIS e CIGI, il rinculo, una stazione, il cavo dell'antenna |
+| `Tools/StandaloneTests/geoarticulation_main.cpp` | 44 test: convenzioni, DOF e parti tenute, velocità integrate, regole, curve, sequenze, catenaria, attacchi e cavi, descrittore (letto, sbagliato, automatico), registro, e il descrittore d'esempio sul `.glb` vero |
+| `Tools/StandaloneTests/geomodel_info.cpp` | in più: il descrittore (che cosa risponde a DIS e CIGI, le parti che mancano) e il contenitore di ogni parte nelle coordinate della radice |
+
+### 14.2 Decisioni prese scrivendo
+
+**Un descrittore per modello, accanto al modello.** Quello che il file non
+dice (che la "torretta" è il parametro 4096 di DIS, che il rotore fa 280
+giri, dove stanno le stazioni) sta in un JSON con lo stesso nome:
+`carro.flt` → `carro.geoworld.json`. Segue il modello quando lo si copia, e
+vale anche dopo una conversione (`carro.ive` → `carro.flt`). Una regola della
+tabella può nominarne un altro (`desc altro.geoworld.json`): lo stesso modello
+con due configurazioni. Le sezioni dei pezzi dopo (`thermal`, `collision`,
+`damage`, `lights`, `effects`) stanno nello stesso file; oggi si tengono e
+non si protesta.
+
+**Le coordinate del descrittore sono quelle del rig**: assi dell'attore
+(avanti, destra, alto), metri, dopo le correzioni della regola (scala,
+`yaw`, `up`). Sono quelle che `geomodel_info` stampa per ogni parte ("nella
+radice: avanti 1.00..5.00 ..."): chi scrive un perno o una stazione le legge
+lì, senza aprire il modellatore. `BindDescriptor` le porta nel sistema della
+parte, così un punto segue la sua parte quando si muove.
+
+**Gli angoli nella convenzione di DIS**, per tutto quello che arriva da fuori
+e dai comandi: imbardata positiva a destra, beccheggio in su, rollio ala
+destra giù (`ActorRotation`). OpenFlight gira l'imbardata al contrario (la
+regola della mano destra su Z in alto): `PoseToDof` cambia il segno, e solo
+lì. `geo.Entities.Dof` resta nei gradi di OpenFlight (muove il DOF del file,
+come prima); `geo.Entities.Articulate` parla DIS.
+
+**Tutto si somma sulla posa della parte.** Una parte può essere mossa da un
+protocollo, da un comando, da una regola, da una curva: le cause si sommano
+(un rotore che gira e un comando che lo inclina). I comandi **sostituiscono**
+il protocollo sulla stessa voce (stessa sorgente, stesso numero, stesso
+asse): per provare la torretta a mano mentre DIS manda la sua. Poi una parte
+che è un DOF riceve la posa come valori del DOF, **dentro i suoi limiti**; le
+altre come moto attorno al perno.
+
+**Le parti che non sono DOF.** Un glTF o un OBJ non hanno DOF: la torretta è
+un nodo come gli altri e il rig lo cuocerebbe nei vertici della madre. Il
+descrittore la **nomina**, e il rig la tiene come parte (`KeepNodes`), con un
+perno: di default il centro della sua geometria, che per una torretta va
+bene e per una canna no (la canna si alza attorno agli orecchioni, dietro):
+il perno si scrive nel descrittore. Il moto agisce **dentro** la parte, prima
+della sua trasformazione: si somma all'animazione del file, se c'è.
+
+**I parametri articolati di DIS: classe più metrica.** Il tipo di un
+parametro è un multiplo di 32 (la parte: 4096 torretta, 4416 cannone) più la
+metrica (11 azimut, 13 elevazione, 15 rotazione, 5/7/9 x/y/z, 1 posizione, 3
+estensione); il numero pari dopo è la sua velocità, che si **integra** nel
+tempo. Nel descrittore si scrive la classe (e ogni asse che arriva va alla
+parte) o il tipo completo (un asse solo). CIGI manda sei valori per parte
+(Articulated Part Control: imbardata, beccheggio, rollio, x, y, z), con il
+suo numero di parte.
+
+**Le regole procedurali.** I rotori inseguono i giri voluti con una costante
+di tempo di 3 s: partono e si fermano piano, non scattano quando il motore
+si accende (`when: engine` guarda l'aspetto dell'entità). Le ruote girano di
+`velocità / raggio` lungo l'avanti del corpo (in retromarcia al contrario).
+Lo sterzo è quello di una bicicletta equivalente:
+`tan(angolo) = passo × velocità d'imbardata / velocità`, con la velocità
+d'imbardata dalla traccia dell'entità.
+
+**Le curve nostre** (il carrello, un portellone, il rinculo) hanno chiavi
+(tempo, valore) a gradino, lineari o morbide (smoothstep fra le chiavi: parte
+e arriva piano); partono con un comando (o, poi, con un evento), anche
+all'indietro, e finita la curva restano all'ultimo valore.
+
+**Le sequenze di OpenFlight girano** con il tempo del file (durata del giro,
+dell'ultimo fotogramma, numero di giri, avanti e indietro); il descrittore le
+può rallentare, fermare, spegnere. La visibilità dei fotogrammi si decide con
+la camera dell'ultima scelta degli attori (al più un quarto di secondo fa).
+
+**Il descrittore automatico** quando non ce n'è uno: dai nomi dei nodi
+("rotor"/"rotore", "prop"/"elica", "wheel"/"ruota", "turret"/"torretta",
+"gun"/"cannon"/"barrel"/"canna"). È un aiuto per vedere subito qualcosa che
+si muove, non una garanzia: `geo.Entities.Dof` e `geomodel_info` dicono
+"automatico".
+
+**I cavi.** Una catenaria fra due punti di due parti (anche dello stesso
+modello: l'antenna dalla torretta allo scafo), con la lunghezza o la freccia;
+si ridisegna a ogni frame se una parte si muove. In Unreal è una fila di
+cilindri del motore (i segmenti del descrittore), del colore del descrittore.
+I cavi fra **due entità** (il traino, le linee elettriche fra piloni di
+modelli diversi) usano la stessa funzione: vengono con gli effetti (M7).
+
+**I carichi sulle stazioni.** DIS dice che cosa porta ogni stazione (i
+parametri "attached part": stazione e tipo di entità); il descrittore dice
+dove sta la stazione (`attach_points`). Il carico prende il modello dalla
+tabella **come un'entità** (un missile ha la sua regola), a riposo, e segue il
+punto di attacco (un pilone su un'ala che si piega). Quando DIS lo toglie
+dall'elenco e crea l'entità munizione, il carico sparisce dalla stazione e
+l'entità vola per conto suo: lo **stacco** lo fa il protocollo.
+`geo.Entities.Store` mette, toglie, vuota a mano.
+
+### 14.3 Cosa non è provato
+
+Il codice Unreal (non si compila qui): la guida delle parti a ogni frame, i
+cilindri dei cavi, i carichi. Lo strato puro sì: 44 test, anche sul carro
+esportato da Blender con il suo descrittore (torretta a 90 gradi, canna
+alzata attorno agli orecchioni, il suo limite, la stazione e il cavo che
+girano con la torretta, il rinculo). Non c'è ancora lo stacco **locale** di un
+carico (un missile che simuliamo noi, senza un protocollo che lo crei): viene
+con gli eventi (M6) e con CIGI.
+
+### 14.4 Il prossimo pezzo
+
+M4: la termica. Le zone del descrittore (`thermal`), il solutore implicito,
+il meteo, il cielo e il moto dell'entità; la temperatura per parte verso il
+materiale, e i falsi colori.

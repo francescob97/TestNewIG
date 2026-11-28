@@ -68,6 +68,8 @@ per fare prima. Fa scontrare le funzioni omonime nei namespace anonimi. (1)
 
 **Catena (di linee)** — linee di OSM ricucite dove due, e solo due, si toccano con lo stesso stile: una via spezzata in pezzi torna intera, e i lampioni si contano lungo tutta lei. (19)
 
+**Catenaria** — la curva di un filo appeso fra due punti: `z = a · cosh(x / a)`, con `a` = tensione orizzontale / peso al metro. Non è una parabola (lo è quasi, se il filo è teso). Dati gli estremi e la lunghezza, o la freccia, `a` si trova con qualche passo di Newton. I cavi dei modelli sono catenarie. (21)
+
 **Catabatica** — l'aria fredda che la notte scivola giù per i pendii: pochi metri di spessore, un paio di m/s, si raccoglie nei fondovalle. (14)
 
 **CIGI** (*Common Image Generator Interface*) — il protocollo nato apposta per gli Image Generator: l'host comanda, l'IG obbedisce. Angoli rispetto al NED del punto, il modello per indice. Il prossimo pezzo della Fase 7. (20)
@@ -107,6 +109,8 @@ possano leggere pezzi via rete senza scaricarlo tutto. (7)
 **Cumulo** — la nuvola di bel tempo: una chiazza con la base piatta (dove l'aria che sale condensa, alla stessa quota per tutte) e la cima a cupola. Quanti, lo dice la copertura (`geo.Weather.Clouds`). (15)
 
 **Densita' della rete di casa** — la lunghezza delle strade residenziali, pedonali e "living street" attorno a un punto (in un quadrato di 500 m), divisa per l'area: km per km². Un paese 5–20, la campagna meno di 1. Dice dove una strada ha i lampioni. (19)
+
+**Descrittore (del modello)** — il JSON accanto a un modello (`carro.flt` → `carro.geoworld.json`) che dice quello che il file non sa: quale parte risponde a quale parametro di DIS o di CIGI, le regole (rotori, ruote, sterzo), le curve, le sequenze, le stazioni, i cavi; poi la termica, le collisioni, il danno. Senza, uno automatico dai nomi delle parti. (21)
 
 **Dead reckoning** (*navigazione stimata*) — inventare dove sta un'entità fra due aggiornamenti, dalla sua velocità (e accelerazione, e velocità angolare). DIS ne definisce nove algoritmi; GeoWorld ne ha uno solo, parametrico (`Extrapolate`). (20)
 
@@ -343,9 +347,13 @@ sua coordinata. (7)
 
 **Parallasse (della luna)** — la luna vista dalla superficie della Terra sta più in basso che vista dal centro: fino a un grado all'orizzonte. (18)
 
+**Parametro articolato** — in DIS, un valore che muove una parte di un'entità: il tipo è la classe della parte (un multiplo di 32: 4096 la torretta, 4416 il cannone) più la metrica (11 azimut, 13 elevazione, 15 rotazione, 5/7/9 gli spostamenti; il numero pari dopo è la velocità). Il tipo "attached part" dice invece che cosa porta una stazione. (21)
+
 **PBR** (*physically based rendering*) — descrivere un materiale con grandezze fisiche: colore di base, metallo (0..1), rugosità (0..1). È il modello dei materiali di glTF e di Unreal. (21)
 
 **Per Instance Custom Data** — qualche numero per ogni istanza di un componente di istanze, letto dal materiale con il nodo PerInstanceCustomData. Per gli alberi: il verde, l'altezza, la fase del vento. (16)
+
+**Perno** — il punto attorno a cui gira una parte che non è un DOF: di default il centro della sua geometria, o quello scritto nel descrittore (gli orecchioni di una canna). Il moto è "porta il perno nell'origine, ruota, riportalo". (21)
 
 **Piano di residenza** — la lista, in ordine di urgenza, delle tile da tenere pronte: qui, dove si sarà fra qualche secondo, e un anello di sicurezza. Rifatto ogni 0,25 s. (11)
 
@@ -465,6 +473,8 @@ toccare il subsystem. (2)
 **Stampe della posizione** — il riquadro a destra con latitudine, longitudine, quota (ellissoide, livello del mare, dal suolo) e rotta. Disegnato con `UDebugDrawService`, anche nell'editor. (13)
 
 **Stato termico** — un numero per ogni brezza (fra −1 e 1) che dice quanto la terra è più calda (positivo) o più fredda (negativo) di quello che ha attorno. Insegue la spinta del sole con il suo ritardo: per questo la brezza di mare arriva a metà mattina e cala dopo il tramonto. (14)
+
+**Stazione** — un punto di un modello dove si aggancia un carico (un missile sotto l'ala, un serbatoio): DIS dice che cosa c'è su ogni stazione, il descrittore dice dove sta (`attach_points`). (21)
 
 **Stop** — un raddoppio (o un dimezzamento) di luce. Fra il sole e la luna piena ci sono 18 stop; l'esposizione automatica ne recupera una decina. (18)
 
@@ -670,6 +680,7 @@ il primo comando da provare quando non si vede niente. (6)
 | `Public/Models/OpenFlightReader.h`, `ObjReader.h`, `GltfReader.h`, `ModelLoader.h` | i lettori, e chi legge cosa (puri) |
 | `Public/Models/Json.h` | un lettore JSON piccolo, per glTF (puro) |
 | `Public/Models/ModelRig.h` | il rig: assi dell'attore, parti, DOF, parti animate, switch, LOD, animazioni (puro) |
+| `Public/Models/Articulation.h`, `ModelDescriptor.h`, `RigDrive.h` | le articolazioni: convenzioni, curve, sequenze, catenaria; il descrittore del modello; chi muove le parti a ogni frame (puri) |
 | `Private/ModelLibrary/GeoModelLibrary.cpp` | i modelli letti su un thread di lavoro, mesh, texture e materiali sul game thread |
 | `Public/Entities/SharedMemoryFormat.h` | il formato della memoria condivisa e il seqlock (puro) |
 | `Public/Sources/GeoEntitySource.h` | l'interfaccia di una sorgente, la coda MPSC |
@@ -681,7 +692,7 @@ il primo comando da provare quando non si vede niente. (6)
 
 | File | Contenuto |
 |---|---|
-| `Tools/StandaloneTests/*` | i quattordici eseguibili di test senza Unreal |
+| `Tools/StandaloneTests/*` | i quindici eseguibili di test senza Unreal |
 | `Tools/StandaloneTests/make_blender_tank.py` | il carro della fixture `blender_tank.glb`, fatto con Blender |
 | `Tools/StandaloneTests/geomodel_info.cpp` | `geomodel_info`: cosa c'è dentro un modello (`.flt`, `.obj`, `.gltf`, `.glb`), senza Unreal |
 | `Tools/StandaloneTests/HlslShim.h` | quel tanto di HLSL che serve a compilare come C++ gli shader di nuvole, suolo, alberi, edifici e cielo |
