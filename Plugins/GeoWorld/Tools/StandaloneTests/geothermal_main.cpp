@@ -224,6 +224,17 @@ static void TestEffects()
 	StepThermal(Missile, Mild, Parked, 5.0, M);
 	Check(M.TemperatureK[1] < C2K(1500.0), "a motore spento si raffredda", Fmt("%.0f C dopo 5 s", K2C(M.TemperatureK[1])));
 
+	// Un'auto che brucia per 10 minuti: la lamiera a centinaia di gradi, e dopo un'ora ancora calda.
+	FThermalState Burn;
+	SoakThermal(Car, Mild, Parked, Burn);
+	FThermalInputs Fire = Parked;
+	Fire.FirePowerPerArea = ThermalFireFlux;
+	for (int Second = 0; Second < 600; ++Second) { StepThermal(Car, Mild, Fire, 1.0, Burn); }
+	const double Burnt = Burn.TemperatureK[0];
+	for (int Second = 0; Second < 3600; ++Second) { StepThermal(Car, Mild, Parked, 1.0, Burn); }
+	Check(Burnt > C2K(250.0) && Burn.TemperatureK[0] > Mild.AirK + 15.0, "un'auto che brucia 10 minuti: lo scafo a centinaia di gradi, e un'ora dopo ancora caldo",
+		Fmt("%.0f C, dopo un'ora %.0f C", K2C(Burnt), K2C(Burn.TemperatureK[0])));
+
 	// La persona: 30 gradi, sempre.
 	const FThermalModel Person = DefaultThermalModel(3, 1, 1.8);
 	Check(std::fabs(Steady(Person, Clear, Parked) - C2K(30.0)) < 1e-9, "una persona a 30 gradi, anche di notte");

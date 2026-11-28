@@ -77,7 +77,12 @@ Il progetto `TestNewIG` e' un guscio vuoto: tutto il codice vive in
       per i Blueprint); la quota del terreno (HOT), l'altezza sopra il terreno
       (HAT), la linea di vista contro il terreno disegnato e le entita'
       (`geo.Entities.LOS`) *(`docs/modelli-design.md`, sezione 16)*.
-      Poi danno (M6), luci ed effetti (M7); poi CIGI, DIS, HLA
+      **Il sesto pezzo (M6)**: il danno. Il peggiore fra il protocollo e gli
+      urti; la salute per parte; lo switch del danno, il materiale annerito,
+      fumo e fuoco (sbuffi traslucidi, `M_GeoEffect`), le parti che volano
+      via e rimbalzano, il calore dell'incendio nella termica;
+      `geo.Entities.Damage` *(`docs/modelli-design.md`, sezione 17)*.
+      Poi luci ed effetti (M7); poi CIGI, DIS, HLA
 - [x] **Fase 8** — strade, ferrovie e piste da OpenStreetMap, dipinte da lontano e
       **3D da vicino** *(`docs/fase8-design.md`, prova: `docs/fase8-verifica.md`,
       strade 3D, transizioni morbide del terreno e flash: `docs/strade-3d.md`)*
@@ -201,9 +206,10 @@ cmake --build build
 ./build/geogltf_tests Plugins/GeoWorld/Source/GeoTiles/TestData/blender_tank.glb
                              # 50 test  -- glTF: JSON, quaternioni e curve, .gltf e .glb costruiti byte per byte (assi, UV, colori lineari, PBR, texture dentro il file, animazioni, scheletro, interi quantizzati, strisce, sparse), i file sbagliati, un .glb scritto da Blender
 ./build/geoarticulation_tests Plugins/GeoWorld/Source/GeoTiles/TestData/blender_tank.glb Plugins/GeoWorld/Source/GeoTiles/TestData/blender_tank.geoworld.json
-                             # 47 test  -- articolazioni: convenzioni DIS/OpenFlight, DOF e parti tenute, velocita' integrate, rotori/ruote/sterzo, curve, sequenze, catenaria, attacchi e cavi, il descrittore (letto, sbagliato, automatico), il registro, il descrittore d'esempio sul carro di Blender
+                             # 48 test  -- articolazioni: convenzioni DIS/OpenFlight, DOF e parti tenute, velocita' integrate, rotori/ruote/sterzo, curve, sequenze, catenaria, attacchi e cavi, il descrittore (letto, sbagliato, automatico), il registro, il descrittore d'esempio sul carro di Blender
 ./build/geocollision_tests   # 43 test  -- collisioni: scatole e capsule a coppie (anche mille a caso contro la forza bruta), segmenti, forme del modello che seguono le parti, griglia, energia, eventi; il terreno (HAT, segmenti, normale, la collina che toglie la vista)
-./build/geothermal_tests     # 45 test  -- termica: sole, cielo, suolo, convezione, recupero; il passo implicito (stazionario, stabilita', bilancio); vernice al sole, notte serena, motore e termostato, vento, pennacchio, nave, aereo; il descrittore, le zone delle parti, i falsi colori
+./build/geodamage_tests      # 30 test  -- danno: switch e annerito, salute e livelli, urti, protocollo, fumo e fuoco e la durata dell'incendio; gli sbuffi; i detriti che rimbalzano
+./build/geothermal_tests     # 46 test  -- termica: sole, cielo, suolo, convezione, recupero; il passo implicito (stazionario, stabilita', bilancio); vernice al sole, notte serena, motore e termostato, vento, pennacchio, nave, aereo; il descrittore, le zone delle parti, i falsi colori
 ./build/geomodel_info <modello> [cartella]   # cosa c'e' dentro un .flt, .obj, .gltf, .glb, senza Unreal
 
 ./Plugins/GeoWorld/Tools/CheckSourceDiscipline.sh
@@ -221,7 +227,7 @@ la build unity (nomi che si scontrano, globali nascosti, include che arrivano
 da un altro file), metodi inesistenti chiamati sulle nostre classi, nomi che in
 Unreal sono macro (`PI`).
 
-1017 test C++ in totale, piu' 269 test Python della pipeline.
+1049 test C++ in totale, piu' 269 test Python della pipeline.
 
 **Dopo la prima prova su Torino** (materiale, scene Sentinel, prestazioni): `docs/prova-torino.md`.
 **Dopo la seconda** (troppi triangoli, RAM): `docs/prova-torino-2.md`.

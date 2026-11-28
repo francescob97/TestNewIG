@@ -564,6 +564,43 @@ static FAutoConsoleCommandWithWorldAndArgs GeoEntitiesLosCommand(
 			Where.LatRad / GeoWorld::Core::DegToRad, Where.LonRad / GeoWorld::Core::DegToRad, Where.HeightM), FColor::Yellow);
 	}));
 
+// --- geo.Entities.Damage ----------------------------------------------------------
+static FAutoConsoleCommandWithWorldAndArgs GeoEntitiesDamageCommand(
+	TEXT("geo.Entities.Damage"),
+	TEXT("geo.Entities.Damage <entita'> [0|1|2|3|reset|hit <parte> <kJ>] - il danno: senza altro lo stato (livello, salute delle parti, fumo, fuoco); un livello (0 intatto .. 3 distrutto: brucia e le parti volano via), reset la ripara, hit un colpo di tanti kJ su una parte."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& RawArgs, UWorld* World)
+	{
+		UGeoEntitySubsystem* Entities = GeoEntitiesConsole::Get(World);
+		if (!Entities) { return; }
+		const TArray<FString> Args = GeoWorld::Console::QuotedArgs(RawArgs);
+		if (Args.Num() < 1)
+		{
+			GeoEntitiesConsole::Report(TEXT("Uso: geo.Entities.Damage <entita'> [0|1|2|3|reset|hit <parte> <kJ>]"), FColor::Red);
+			return;
+		}
+		FString Message;
+		bool bOk = true;
+		if (Args.Num() == 1)
+		{
+			TArray<FString> Lines;
+			bOk = Entities->DescribeEntityDamage(Args[0], Lines);
+			for (const FString& Line : Lines) { GeoEntitiesConsole::Report(Line, bOk ? FColor::White : FColor::Red); }
+			return;
+		}
+		if (Args[1].Equals(TEXT("reset"), ESearchCase::IgnoreCase)) { bOk = Entities->SetEntityDamageLevel(Args[0], -1, Message); }
+		else if (Args[1].Equals(TEXT("hit"), ESearchCase::IgnoreCase) && Args.Num() >= 4 && Args[3].IsNumeric())
+		{
+			bOk = Entities->HitEntity(Args[0], Args[2], FCString::Atod(*Args[3]) * 1000.0, Message);
+		}
+		else if (Args[1].IsNumeric()) { bOk = Entities->SetEntityDamageLevel(Args[0], FMath::Clamp(FCString::Atoi(*Args[1]), 0, 3), Message); }
+		else
+		{
+			GeoEntitiesConsole::Report(TEXT("Uso: geo.Entities.Damage <entita'> [0|1|2|3|reset|hit <parte> <kJ>]"), FColor::Red);
+			return;
+		}
+		GeoEntitiesConsole::Report(Message, bOk ? FColor::Cyan : FColor::Red);
+	}));
+
 // --- geo.Entities.Thermal ---------------------------------------------------------
 static FAutoConsoleCommandWithWorldAndArgs GeoEntitiesThermalCommand(
 	TEXT("geo.Entities.Thermal"),

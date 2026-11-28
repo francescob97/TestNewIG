@@ -29,6 +29,7 @@
 #include "UObject/StrongObjectPtr.h"
 
 #include "Models/Collision.h"
+#include "Models/Damage.h"
 #include "Models/ModelFiles.h"
 #include "Models/ModelRig.h"
 #include "Models/RigDrive.h"
@@ -61,6 +62,8 @@ struct FGeoLoadedModel
 	TSharedPtr<const GeoWorld::Models::FThermalModel, ESPMode::ThreadSafe> Thermal;
 	/** Le forme di collisione: dal descrittore ("collision") o le scatole delle parti. */
 	TSharedPtr<const GeoWorld::Models::FCollisionModel, ESPMode::ThreadSafe> Collision;
+	/** Il danno: dal descrittore ("damage") o di serie (lo switch dai nomi, la torretta che vola via). */
+	TSharedPtr<const GeoWorld::Models::FDamageModel, ESPMode::ThreadSafe> Damage;
 	/** Una mesh per parte del rig (vuota se la parte non ha geometria). */
 	TArray<TStrongObjectPtr<UStaticMesh>> PartMeshes;
 	/** Un materiale per materiale del rig. */
@@ -133,6 +136,7 @@ private:
 		FString DescriptorSource;
 		TSharedPtr<const GeoWorld::Models::FThermalModel, ESPMode::ThreadSafe> Thermal;
 		TSharedPtr<const GeoWorld::Models::FCollisionModel, ESPMode::ThreadSafe> Collision;
+		TSharedPtr<const GeoWorld::Models::FDamageModel, ESPMode::ThreadSafe> Damage;
 		TArray<FCookedTexture> Textures;
 		TArray<FString> Warnings;
 		double Seconds = 0.0;

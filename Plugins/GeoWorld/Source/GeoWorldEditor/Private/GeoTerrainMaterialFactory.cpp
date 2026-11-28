@@ -81,6 +81,7 @@
 #include "Materials/MaterialExpressionConstant2Vector.h"
 #include "Materials/MaterialExpressionConstant3Vector.h"
 #include "Materials/MaterialExpressionCustom.h"
+#include "Materials/MaterialExpressionFresnel.h"
 #include "Materials/MaterialExpressionLinearInterpolate.h"
 #include "Materials/MaterialExpressionMultiply.h"
 #include "Materials/MaterialExpressionNormalize.h"
@@ -2529,11 +2530,65 @@ namespace
 	bool BuildEntityOpaqueGraph(UMaterial* Material) { return BuildEntityGraph(Material, 0); }
 	bool BuildEntityMaskedGraph(UMaterial* Material) { return BuildEntityGraph(Material, 1); }
 	bool BuildEntityTranslucentGraph(UMaterial* Material) { return BuildEntityGraph(Material, 2); }
+
+	const TCHAR* EffectMaterialPackagePath = TEXT("/GeoWorld/Materials/M_GeoEffect");
+	const TCHAR* EffectMaterialAssetName = TEXT("M_GeoEffect");
+
+	/**
+	 * Gli sbuffi degli effetti delle entita' (fumo, fuoco, polvere, scarico):
+	 * sfere del motore, traslucide, con i bordi morbidi (la Fresnel: dove la
+	 * superficie e' di taglio l'opacita' va a zero, e la sfera sembra una
+	 * nuvoletta). Il colore illuminato (il fumo e' grigio anche di notte, al
+	 * buio) e una luce propria per il fuoco.
+	 *
+	 *   Colour --> Base Color;  Colour * Glow --> Emissive;  Opacity * (1 - Fresnel) --> Opacity
+	 */
+	bool BuildEffectGraph(UMaterial* Material)
+	{
+		Material->MaterialDomain = MD_Surface;
+		Material->SetShadingModel(MSM_DefaultLit);
+		Material->BlendMode = BLEND_Translucent;
+		Material->TwoSided = false;
+
+		FGraph G{ Material };
+		UMaterialExpressionVectorParameter* Colour = G.Make<UMaterialExpressionVectorParameter>(-700, -200);
+		UMaterialExpressionScalarParameter* Opacity = G.Make<UMaterialExpressionScalarParameter>(-700, 150);
+		UMaterialExpressionScalarParameter* Glow = G.Make<UMaterialExpressionScalarParameter>(-700, 0);
+		UMaterialExpressionFresnel* Edge = G.Make<UMaterialExpressionFresnel>(-700, 300);
+		UMaterialExpressionOneMinus* Inside = G.Make<UMaterialExpressionOneMinus>(-500, 300);
+		UMaterialExpressionMultiply* Alpha = G.Make<UMaterialExpressionMultiply>(-300, 200);
+		UMaterialExpressionMultiply* Light = G.Make<UMaterialExpressionMultiply>(-300, -50);
+		if (!G.bOk) { return false; }
+		Colour->ParameterName = TEXT("Colour");
+		Colour->DefaultValue = FLinearColor(0.3f, 0.3f, 0.3f);
+		Opacity->ParameterName = TEXT("Opacity");
+		Opacity->DefaultValue = 0.5f;
+		Glow->ParameterName = TEXT("Glow");
+		Glow->DefaultValue = 0.0f;
+		Edge->Exponent = 2.0f;
+		const int32 ColourRgb = FindOutputByChannels(Colour, true, true, true, false);
+		if (ColourRgb == INDEX_NONE)
+		{
+			Report(TEXT("M_GeoEffect: l'uscita RGB del colore non si trova."), FColor::Red);
+			return false;
+		}
+		Inside->Input.Connect(0, Edge);
+		Alpha->A.Connect(0, Opacity);
+		Alpha->B.Connect(0, Inside);
+		Light->A.Connect(ColourRgb, Colour);
+		Light->B.Connect(0, Glow);
+		G.Connect(Colour, TEXT(""), MP_BaseColor);
+		G.Connect(Light, TEXT(""), MP_EmissiveColor);
+		G.Connect(Alpha, TEXT(""), MP_Opacity);
+		if (!G.bOk) { return false; }
+		UMaterialEditingLibrary::RecompileMaterial(Material);
+		return true;
+	}
 }
 
 static FAutoConsoleCommand GeoImageryCreateMaterialCommand(
 	TEXT("geo.Imagery.CreateMaterial"),
-	TEXT("Costruisce (o RIFA') in /GeoWorld/Materials: M_GeoTerrain (foto e strade dipinte), M_GeoRoad (strade 3D), M_GeoWater e MPC_GeoWater (acqua), MPC_GeoWeather, M_GeoPrecipitation, M_GeoLightning e M_GeoClouds (meteo), M_GeoVegetation (alberi), M_GeoBuilding (edifici), M_GeoNightSky (stelle e luna), M_GeoStars (stelle vere e pianeti), M_GeoStreetLight e M_GeoStreetLamp (lampioni), M_GeoEntity, M_GeoEntityMasked e M_GeoEntityTranslucent (i modelli delle entita')."),
+	TEXT("Costruisce (o RIFA') in /GeoWorld/Materials: M_GeoTerrain (foto e strade dipinte), M_GeoRoad (strade 3D), M_GeoWater e MPC_GeoWater (acqua), MPC_GeoWeather, M_GeoPrecipitation, M_GeoLightning e M_GeoClouds (meteo), M_GeoVegetation (alberi), M_GeoBuilding (edifici), M_GeoNightSky (stelle e luna), M_GeoStars (stelle vere e pianeti), M_GeoStreetLight e M_GeoStreetLamp (lampioni), M_GeoEntity, M_GeoEntityMasked e M_GeoEntityTranslucent (i modelli delle entita'), M_GeoEffect (fumo e fuoco delle entita')."),
 	FConsoleCommandDelegate::CreateStatic([]()
 	{
 		// Il meteo per primo: terreno e strade leggono MPC_GeoWeather (suolo
@@ -2570,7 +2625,8 @@ static FAutoConsoleCommand GeoImageryCreateMaterialCommand(
 		// I modelli delle entita': non leggono il meteo, si fanno sempre.
 		const bool bEntities = CreateOrRebuildMaterial(EntityMaterialPackagePaths[0], EntityMaterialAssetNames[0], &BuildEntityOpaqueGraph)
 			&& CreateOrRebuildMaterial(EntityMaterialPackagePaths[1], EntityMaterialAssetNames[1], &BuildEntityMaskedGraph)
-			&& CreateOrRebuildMaterial(EntityMaterialPackagePaths[2], EntityMaterialAssetNames[2], &BuildEntityTranslucentGraph);
+			&& CreateOrRebuildMaterial(EntityMaterialPackagePaths[2], EntityMaterialAssetNames[2], &BuildEntityTranslucentGraph)
+			&& CreateOrRebuildMaterial(EffectMaterialPackagePath, EffectMaterialAssetName, &BuildEffectGraph);
 
 		if (bTerrain && bRoad && bWater && bPrecipitation && bLightning && bClouds && bVegetation && bBuildings && bNightSky
 			&& bStreetLight && bStreetLamp && bStars && bEntities)
@@ -2613,7 +2669,7 @@ static FAutoConsoleCommand GeoImageryCreateMaterialCommand(
 		}
 		if (!bEntities)
 		{
-			Report(TEXT("M_GeoEntity (o Masked, Translucent) non fatto: i modelli delle entita' restano grigi, senza texture. Output Log (LogGeoWorld) e docs/modelli-verifica.md"),
+			Report(TEXT("M_GeoEntity (o Masked, Translucent, M_GeoEffect) non fatto: i modelli delle entita' restano grigi, senza texture, e il fumo e' opaco. Output Log (LogGeoWorld) e docs/modelli-verifica.md"),
 				FColor::Red);
 		}
 		if (!bBuildings)

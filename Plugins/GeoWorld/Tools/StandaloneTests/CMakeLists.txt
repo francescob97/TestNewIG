@@ -259,3 +259,13 @@ else()
 	target_compile_options(geocollision_tests PRIVATE -Wall -Wextra -Werror=shadow -O2)
 endif()
 add_test(NAME geocollision COMMAND geocollision_tests)
+
+# --- Modelli, M6: il danno e gli effetti (fumo, fuoco, detriti) -----------------
+add_executable(geodamage_tests geodamage_main.cpp)
+target_include_directories(geodamage_tests PRIVATE ${GEOENTITIES_DIR}/Public ${GEOCORE_DIR}/Public)
+if (MSVC)
+	target_compile_options(geodamage_tests PRIVATE /W4)
+else()
+	target_compile_options(geodamage_tests PRIVATE -Wall -Wextra -Werror=shadow -O2)
+endif()
+add_test(NAME geodamage COMMAND geodamage_tests)

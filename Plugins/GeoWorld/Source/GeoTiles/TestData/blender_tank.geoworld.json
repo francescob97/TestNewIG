@@ -14,6 +14,7 @@
     { "name": "mitragliatrice", "station": 1, "part": "torretta", "position": [0.2, 0.55, 2.3] }
   ],
   "collision": { "mass": 42000 },
+  "damage": { "detach": ["torretta"], "smoke": [[-1.5, 0, 1.6]], "fire": [[-2.2, 0, 1.4]], "burn_minutes": 8 },
   "thermal": {
     "zones": [
       { "name": "scafo", "capacity": 2.5e7, "area": 60, "emissivity": 0.92, "absorptance": 0.8, "top": 0.35 },

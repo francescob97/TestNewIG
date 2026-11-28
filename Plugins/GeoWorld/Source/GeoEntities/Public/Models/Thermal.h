@@ -139,7 +139,12 @@ namespace GeoWorld::Models
 		/** La velocita' sul suolo, m/s: l'attrito delle ruote, le zone "moving". */
 		double GroundSpeed = 0.0;
 		bool bEngineOn = true;
+		/** Il fuoco sulle superfici (il danno, M6), W/m^2: un incendio che lambisce lo scafo ne da' decine di migliaia. */
+		double FirePowerPerArea = 0.0;
 	};
+
+	/** Le fiamme di un incendio sulle superfici di un mezzo, W/m^2 (una frazione del calore dell'incendio va nella lamiera). */
+	constexpr double ThermalFireFlux = 20000.0;
 
 	struct FThermalState
 	{
@@ -335,6 +340,7 @@ namespace GeoWorld::Models
 					const double Star3 = Star * Star * Star;
 					double Power = IsThermalZoneActive(Z, In) ? Z.Power : 0.0;
 					Power += Z.PowerPerSpeed * std::fabs(In.GroundSpeed);
+					Power += std::max(0.0, In.FirePowerPerArea) * AirArea;
 					// Il sole: sulle facce in alto con sin(altezza), su quelle di lato (in tutte le direzioni) in media cos(altezza)/pi.
 					const double Solar = std::clamp(Z.Absorptance, 0.0, 1.0)
 						* (Sun.DirectNormal * AirArea * (Top * SinUp + (1.0 - Top) * CosAltitude / Pi) + Sun.DiffuseHorizontal * AirArea * SkyView);

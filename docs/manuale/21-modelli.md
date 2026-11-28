@@ -7,8 +7,8 @@
 > attori di Unreal senza fermare il frame; convertire i formati chiusi; e
 > far muovere le parti da fuori: la torretta di DIS, il rotore che gira, il
 > carrello che scende, un cavo, un missile sotto l'ala; sapere quanto è
-> calda ogni parte, per i sensori IR; e accorgersi di chi tocca chi, e di
-> che cosa vede chi.
+> calda ogni parte, per i sensori IR; accorgersi di chi tocca chi, e di
+> che cosa vede chi; e il danno, con il fumo e il fuoco.
 > Il capitolo di progetto è `docs/modelli-design.md`; come provarlo è in
 > `docs/modelli-verifica.md`.
 
@@ -851,11 +851,66 @@ registro, ai Blueprint (`OnEntityCollision`) e, poi, al danno.
 
 ---
 
-## 21.16 Che cosa manca
+## 21.16 Il danno
+
+Il danno arriva da due parti: il **protocollo** (DIS lo scrive nei bit di
+aspetto di ogni entità: nessuno, leggero, medio, distrutto, e se fuma o
+brucia) e i **nostri eventi** (gli urti del capitolo prima). Si vede il
+peggiore dei due.
+
+### La salute
+
+Ogni parte ha una **salute** da 1 (integra) a 0 (distrutta). Un urto di
+energia E su una parte le toglie E/T, dove T è la sua **robustezza** (quanti
+joule servono per distruggerla: dal descrittore, o 50 joule per chilo di
+massa). Il livello dell'entità viene dalla salute: lo scafo conta di più, una
+parte persa fa almeno "medio". Il danno sale soltanto: un mezzo non si ripara
+da solo.
+
+### Come si vede
+
+1. lo **switch del danno**, se il modello lo ha (21.6): la versione intatta e
+   quella distrutta, una maschera per livello;
+2. il materiale che si **annerisce**: copie dei materiali solo per quell'entità,
+   con la tinta sempre più scura;
+3. il **fumo** dal livello medio e il **fuoco** quando è distrutto, per qualche
+   minuto;
+4. le parti che **volano via** (la torretta di un carro): diventano detriti che
+   cadono, rimbalzano e si fermano.
+
+### Gli sbuffi
+
+Fumo e fuoco sono **sbuffi**: un emettitore ne fa nascere un certo numero al
+secondo; ognuno vive qualche secondo, sale (il fumo è caldo), si allarga,
+segue sempre di più il vento e diventa trasparente. Ognuno è una sfera
+traslucida con i bordi sfumati (il materiale `M_GeoEffect`: dove la sfera è
+vista di taglio l'opacità va a zero, con la **Fresnel**, e sembra una
+nuvoletta). Per una colonna di fumo vista da lontano bastano una ventina di
+sbuffi grandi.
+
+### I detriti
+
+Un detrito è un sasso: la **gravità** lo tira giù, quando tocca il terreno
+**rimbalza** (la velocità verticale si gira e diventa un terzo: la
+*restituzione*) e scivola perdendo velocità (l'*attrito*), finché si ferma.
+Intanto gira su se stesso: per tenere i suoi assi dritti si ruotano con la
+formula di **Rodrigues** (la rotazione di un vettore attorno a un asse).
+
+### Il calore
+
+Un incendio scalda la lamiera: nella termica (21.14) ogni zona riceve una
+potenza per metro quadro. Un'auto che brucia dieci minuti arriva a
+centinaia di gradi e resta calda per ore: è quello che una termocamera vede.
+
+`geo.Entities.Damage <entità>` dice lo stato; `0`..`3` dà un livello,
+`reset` ripara, `hit <parte> <kJ>` dà un colpo.
+
+---
+
+## 21.17 Che cosa manca
 
 La scaletta è nella sezione 11 di `modelli-design.md`:
 
-- **M6**: il danno;
 - **M7**: luci (i punti luce di OpenFlight e di glTF), assetto su terreno e
   onde, effetti.
 
@@ -900,3 +955,6 @@ La scaletta è nella sezione 11 di `modelli-design.md`:
   **assi separatori**; prima la **griglia**, poi i test veri; gli eventi
   detti una volta, con l'energia. Le **interrogazioni**: HOT, HAT, la linea di
   vista contro il terreno disegnato e le entità.
+- Il **danno**: il peggiore fra protocollo e urti; la salute per parte, la
+  robustezza; lo switch, l'annerito, gli **sbuffi** di fumo e fuoco, i
+  **detriti** che rimbalzano; il calore dell'incendio nella termica.

@@ -45,6 +45,8 @@
 #include "Entities/EntityRegistry.h"
 #include "Models/ModelRig.h"
 #include "Models/Collision.h"
+#include "Models/Damage.h"
+#include "Models/Effects.h"
 #include "Models/RigDrive.h"
 #include "Models/Thermal.h"
 #include "Sources/GeoEntitySource.h"
@@ -214,6 +216,15 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "GeoWorld|Entita")
 	FGeoEntityCollisionSignature OnEntityCollision;
 
+	// --- Il danno (docs/modelli-design.md, sezione 17) -----------------------
+
+	/** Il livello di danno di un'entita' a mano: 0 intatto .. 3 distrutto; -1 la ripara (reset). */
+	bool SetEntityDamageLevel(const FString& Who, int32 Level, FString& OutMessage);
+	/** Un colpo di EnergyJ su una parte (per nome; vuoto: la radice), come un urto. */
+	bool HitEntity(const FString& Who, const FString& Part, double EnergyJ, FString& OutMessage);
+	/** Il danno di un'entita': livello (nostro e del protocollo), salute delle parti, fumo, fuoco. */
+	bool DescribeEntityDamage(const FString& Who, TArray<FString>& OutLines) const;
+
 	// --- La termica (docs/modelli-design.md, sezione 15) ---------------------
 
 	/** Le zone termiche di un'entita' (per nome o numero) con le loro temperature, per geo.Entities.Thermal. */
@@ -303,6 +314,32 @@ private:
 			TArray<TWeakObjectPtr<USceneComponent>> Components;
 		};
 		TArray<FStoreVisual> Stores;
+		/** Il danno del modello (switch, parti da staccare, punti del fumo e del fuoco). */
+		TSharedPtr<const GeoWorld::Models::FDamageModel, ESPMode::ThreadSafe> Damage;
+		/** Il danno che si vede adesso: il livello e l'annerito messi, le parti gia' volate via. */
+		int32 AppliedDamageLevel = 0;
+		double AppliedChar = 0.0;
+		bool bDetached = false;
+		/** Le parti nascoste perche' sono volate via (ApplyRig non le riaccende). */
+		TArray<int32> HiddenParts;
+		/** I materiali anneriti messi sopra (componente, posto, materiale). */
+		struct FCharMaterial
+		{
+			TWeakObjectPtr<UStaticMeshComponent> Component;
+			int32 Slot = 0;
+			TWeakObjectPtr<UMaterialInstanceDynamic> Material;
+		};
+		TArray<FCharMaterial> CharMaterials;
+		/** Fumo e fuoco: un emettitore per punto, uno sbuffo per componente. */
+		struct FEffectVisual
+		{
+			GeoWorld::Models::FPuffEmitter Emitter;
+			int32 Point = 0;
+			bool bFire = false;
+			TArray<TWeakObjectPtr<UStaticMeshComponent>> Components;
+			TArray<TWeakObjectPtr<UMaterialInstanceDynamic>> Materials;
+		};
+		TArray<FEffectVisual> Effects;
 		/** Le forme di collisione (del modello da file, o le scatole della tabella). */
 		TSharedPtr<const GeoWorld::Models::FCollisionModel, ESPMode::ThreadSafe> Collision;
 		/** La zona termica di ogni parte, e per quale modello termico e' stata calcolata. */
@@ -362,6 +399,18 @@ private:
 	/** I carichi: quelli che il record (o un comando) vuole, rispetto a quelli fatti. */
 	void SyncStores(AActor* Actor, FVisual& Visual, const GeoWorld::Entities::FEntityRecord& Record);
 	void UpdateStores(FVisual& Visual) const;
+	/** Il danno di ogni entita' a schermo, a ogni frame: switch, annerito, parti che volano via, fumo e fuoco; poi i detriti. */
+	void UpdateDamage(double Now, double DeltaSeconds);
+	/** Il danno che si vede di un'entita' adesso (il peggiore fra protocollo e nostro). */
+	GeoWorld::Models::FDamageLook CurrentDamageLook(const GeoWorld::Entities::FEntityRecord& Record, double Now) const;
+	/** Un urto (o un colpo a mano) su una parte di un'entita'. */
+	void ApplyDamage(const FEntityKey& Key, int32 Part, double EnergyJ, double Now);
+	void ApplyCharLook(FVisual& Visual, double Char, const GeoWorld::Entities::FEntityRecord& Record);
+	void ClearCharLook(FVisual& Visual, const GeoWorld::Entities::FEntityRecord* Record);
+	void UpdateEffects(FVisual& Visual, const GeoWorld::Entities::FEntityRecord& Record, const GeoWorld::Models::FDamageLook& Look, double Now, double DeltaSeconds);
+	void SpawnDebris(const GeoWorld::Entities::FEntityRecord& Record, FVisual& Visual, double Now);
+	void UpdateDebris(double DeltaSeconds);
+	void DestroyAllDebris();
 	/** Le forme di questo frame nel mondo, poi chi tocca chi (e il terreno), gli eventi, le linee di debug. */
 	void UpdateCollisions(double Now);
 	/** Dalla radice del modello (assi dell'attore, metri) all'ECEF, adesso (con il suolo per chi sta appoggiato). */
@@ -440,6 +489,26 @@ private:
 	/** Le ultime collisioni (testo), e quante in tutto. */
 	TArray<FString> RecentCollisions;
 	int64 CollisionCount = 0;
+
+	/** Il danno: per entita' (anche senza attore), i detriti che volano, gli sbuffi. */
+	TMap<FEntityKey, GeoWorld::Models::FDamageState> DamageStates;
+	struct FDebrisVisual
+	{
+		GeoWorld::Models::FDebris Physics;
+		TWeakObjectPtr<UStaticMeshComponent> Component;
+		/** La quota del suolo dove e' nato, per quando la tile sotto non c'e'. */
+		double FallbackGroundM = 0.0;
+		/** Da quanto esiste (s): dopo un po' se ne va. */
+		double Life = 0.0;
+	};
+	TArray<FDebrisVisual> Debris;
+	/** Le entita' i cui pezzi sono gia' volati via (un attore rifatto non li rilancia). */
+	TSet<FEntityKey> DebrisSpawned;
+	TWeakObjectPtr<AActor> DebrisActor;
+	TStrongObjectPtr<UStaticMesh> SphereMesh;
+	TStrongObjectPtr<UMaterialInterface> EffectMaterial;
+	bool bEffectTranslucent = false;
+	double LastDamageTime = 0.0;
 
 	/** La termica: per entita', i modelli di serie condivisi (per dominio e grandezza), i motori a mano. */
 	TMap<FEntityKey, FThermalTrack> ThermalTracks;

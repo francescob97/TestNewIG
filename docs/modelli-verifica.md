@@ -1,10 +1,11 @@
-# Modelli (M1–M5) — come provare i modelli dai file
+# Modelli (M1–M6) — come provare i modelli dai file
 
-> Le decisioni sono in `docs/modelli-design.md` (le sezioni 12–16 dicono
+> Le decisioni sono in `docs/modelli-design.md` (le sezioni 12–17 dicono
 > cosa c'è); il racconto per chi impara in `docs/manuale/21-modelli.md`.
 > Le sezioni 0–9 sono il primo pezzo (OpenFlight, OBJ), la 10 il secondo (glTF,
 > animazioni, conversione), la 11 il terzo (le articolazioni), la 12 il quarto
-> (la termica), la 13 il quinto (collisioni e interrogazioni). Prima
+> (la termica), la 13 il quinto (collisioni e interrogazioni), la 14 il sesto
+> (il danno). Prima
 > serve la Fase 7 funzionante (`docs/fase7-verifica.md`): le entità devono
 > già muoversi come scatole.
 
@@ -787,3 +788,89 @@ nome della parte, se il modello è da file).
 - **La linea di vista attraversa una collina**: il passo del segmento è più
   largo del dente (segmenti molto lunghi); o la tile della collina non è
   caricata (il terreno che manca non blocca).
+
+---
+
+## 14. Il sesto pezzo (M6): il danno
+
+### 14.0 Cosa è già provato qui, senza Unreal
+
+**C++** (`geodamage_tests`, 30 controlli): lo switch del danno trovato dal
+nome, con le maschere giuste per due e per tre maschere; la torretta che
+vola via; il fumo dall'alto; il descrittore (maschere, robustezza, parti da
+staccare, punti, minuti; gli avvisi); il livello dalla salute; un urto di
+37,5 kJ su una parte che ne regge 75 (metà della parte, un quarto della
+radice: leggero); un aereo nel terreno (distrutto, e da quando); si sale
+solo; reset; il livello dato a mano; come si vede (il protocollo medio: fumo;
+le fiamme del protocollo; distrutto da noi: dieci minuti di fuoco, poi fumo);
+gli sbuffi (a regime ritmo × vita, salgono e vanno sottovento, si allargano,
+compaiono in fretta e svaniscono piano, spariscono quando si smette, pochi
+posti); i detriti (cadono da 10 m in 1,43 s, rimbalzano e si fermano,
+lanciati scivolano finché si fermano, girando restano dritti). In
+`geothermal_tests`: un'auto che brucia dieci minuti (340 gradi, un'ora dopo
+ancora calda). In `geoarticulation_tests`: la sezione `damage` del carro
+d'esempio.
+
+Quello che **non** è provato: Unreal.
+
+### 14.1 Rifare i materiali
+
+```
+geo.Imagery.CreateMaterial
+```
+
+Fa anche `M_GeoEffect` (il fumo e il fuoco). Senza, gli sbuffi sono sfere
+opache grigie (e se ne vedono meno).
+
+### 14.2 Il carro di Blender che brucia
+
+Con la regola del carro (sezione 11.2) e il suo descrittore:
+
+```
+geo.Entities.Damage AUTO-1                    intatto; robustezza (dalla massa del descrittore, 42 t: 2100 kJ per parte)
+geo.Entities.Damage AUTO-1 1                  leggero: un po' annerito
+geo.Entities.Damage AUTO-1 2                  medio: piu' scuro, un filo di fumo dal retro
+geo.Entities.Damage AUTO-1 3                  distrutto: la torretta (con la canna) salta via, fuoco e fumo nero
+geo.Entities.Thermal AUTO-1                   lo scafo che si scalda (centinaia di gradi in qualche minuto)
+geo.Entities.ThermalView 1 0 400              e lo si vede nei falsi colori
+geo.Entities.Damage AUTO-1 reset              riparato: la torretta torna, il fumo si spegne
+geo.Entities.Damage AUTO-1 hit canna 3000     un colpo di 3 MJ sulla canna
+```
+
+Da guardare:
+
+- la torretta sale di una decina di metri girando, ricade, rimbalza e si
+  ferma sul terreno (e dopo cinque minuti sparisce);
+- il fumo sale e piega con il vento (`geo.Weather.Wind 10 270`: verso est);
+  il fuoco è arancio e luminoso anche di giorno;
+- con le entità a scatole (senza modello da file) il danno annerisce le
+  scatole e il fumo esce dall'alto;
+- un'entità che DIS dice distrutta (bit di aspetto) fuma; brucia solo se DIS
+  dice "fiamme".
+
+### 14.3 Gli urti che fanno danno
+
+Due entità che si scontrano (sezione 13.2): il registro dice la collisione e,
+se il livello cambia, `AUTO-1: danno leggero (37 kJ)`.
+
+### 14.4 Le API più a rischio (se non compila)
+
+| Dove | Cosa | Se non c'è |
+|---|---|---|
+| `GeoTerrainMaterialFactory.cpp` | `UMaterialExpressionFresnel::Exponent`, `UMaterialExpressionOneMinus::Input` | come gli altri nodi della fabbrica |
+| `GeoEntitySubsystem.cpp` | `USceneComponent::SetUsingAbsoluteLocation/Rotation/Scale` | in UE5 sono questi (in UE4 `bAbsoluteLocation`) |
+| `GeoEntitySubsystem.cpp` | `TFunction` ricorsiva (le figlie del pezzo che vola) | uso standard |
+| `GeoEntitySubsystem.cpp` | `FMath::FRandRange`, `/Engine/BasicShapes/Sphere.Sphere` | uso standard |
+
+### 14.5 Se qualcosa non torna
+
+- **Il fumo è fatto di palle grigie**: manca `M_GeoEffect`
+  (`geo.Imagery.CreateMaterial`).
+- **Distrutto, ma niente vola via**: il modello non ha una parte "torretta"
+  tenuta (o non è da file); nel descrittore `"detach": ["nome"]`
+  (`geomodel_info` elenca le parti).
+- **Lo switch del danno non cambia**: `geo.Entities.Damage <entità>` dice quale
+  switch usa e con che maschere; se dice "nessuno", nel descrittore
+  `"switch": "nome"` (gli switch sono in `geo.Entities.Dof`).
+- **Il carro si annerisce anche dove non dovrebbe** (vetri, luci): l'annerito è
+  per tutta l'entità; il materiale per parte viene con le luci (M7).

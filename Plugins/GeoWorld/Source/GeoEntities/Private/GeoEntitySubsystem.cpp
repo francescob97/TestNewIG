@@ -13,6 +13,8 @@
 #include "ModelLibrary/GeoModelLibrary.h"
 #include "Models/Articulation.h"
 #include "Models/Collision.h"
+#include "Models/Damage.h"
+#include "Models/Effects.h"
 #include "Models/ModelDescriptor.h"
 #include "Models/ModelLoader.h"
 #include "Models/RigDrive.h"
@@ -61,6 +63,16 @@ namespace
 	const TCHAR* EntityCylinderPath = TEXT("/Engine/BasicShapes/Cylinder.Cylinder");
 	/** I falsi colori: il materiale dei modelli (con la luce propria); se manca, quello delle scatole. */
 	const TCHAR* EntityThermalMaterialPath = TEXT("/GeoWorld/Materials/M_GeoEntity.M_GeoEntity");
+	/** Gli sbuffi del danno: sfere del motore con il materiale degli effetti (o, se manca, quello delle scatole). */
+	const TCHAR* EntitySphereMeshPath = TEXT("/Engine/BasicShapes/Sphere.Sphere");
+	const TCHAR* EntityEffectMaterialPath = TEXT("/GeoWorld/Materials/M_GeoEffect.M_GeoEffect");
+	/** Quanti sbuffi per emettitore (fumo, fuoco), quanti detriti al piu' e quanto restano (s). */
+	constexpr int32 EntitySmokePuffs = 24;
+	constexpr int32 EntityFirePuffs = 16;
+	constexpr int32 EntityMaxDebris = 64;
+	constexpr double EntityDebrisLifeS = 300.0;
+	/** Quanti joule per chilo portano una parte da integra a distrutta (se il descrittore non lo dice). */
+	constexpr double EntityToughnessPerKg = 50.0;
 	/** Ogni quanto si fa un passo della termica, s (la temperatura cambia in minuti, non in frame). */
 	constexpr double EntityThermalPeriodS = 1.0;
 
@@ -235,6 +247,9 @@ void UGeoEntitySubsystem::Deinitialize()
 	AssetMeshes.Empty();
 	CylinderMesh.Reset();
 	ThermalMaterial.Reset();
+	DestroyAllDebris();
+	SphereMesh.Reset();
+	EffectMaterial.Reset();
 	ThermalTracks.Empty();
 	DefaultThermalModels.Empty();
 	Super::Deinitialize();
@@ -277,6 +292,9 @@ void UGeoEntitySubsystem::StopAll()
 	CommandedStores.Empty();
 	WorldShapes.Empty();
 	ContactTracker.Clear();
+	DamageStates.Empty();
+	DebrisSpawned.Empty();
+	DestroyAllDebris();
 	bFollowing = false;
 }
 
@@ -390,6 +408,8 @@ void UGeoEntitySubsystem::Tick(float DeltaTime)
 			CommandedStores.Remove(Key);
 			CommandedEngine.Remove(Key);
 			ThermalTracks.Remove(Key);
+			DamageStates.Remove(Key);
+			DebrisSpawned.Remove(Key);
 		}
 	}
 	if (Now >= NextSelection)
@@ -399,6 +419,7 @@ void UGeoEntitySubsystem::Tick(float DeltaTime)
 	}
 	UpdateActors(Now);
 	UpdateCollisions(Now);
+	UpdateDamage(Now, DeltaTime);
 	UpdateThermal(Now);
 	UpdateFollow(Now);
 	if (bShowDebugOverlay) { DrawDebug(Now); }
@@ -688,6 +709,7 @@ AActor* UGeoEntitySubsystem::SpawnActorFor(const FEntityRecord& Record, FVisual&
 	{
 		BuildModelParts(Actor, Root, *Visual.FileModel, Visual);
 		Visual.Collision = Visual.FileModel->Collision;
+		Visual.Damage = Visual.FileModel->Damage;
 		bBuilt = true;
 		// L'animazione della regola ('anim'): in loop, ognuno a un punto diverso del giro (non tutti i radar in fase).
 		const GeoWorld::Models::FModelRig& Rig = *Visual.FileModel->Rig;
@@ -752,6 +774,14 @@ AActor* UGeoEntitySubsystem::SpawnActorFor(const FEntityRecord& Record, FVisual&
 		Visual.ExtentM = Measure.Extent();
 	}
 
+	// Senza modello da file: il danno di serie, con fumo e fuoco dall'alto della forma.
+	if (!Visual.Damage.IsValid())
+	{
+		GeoWorld::Models::FDamageModel BoxDamage;
+		BoxDamage.SmokePoints.push_back({ 0.0, 0.0, 0.35 * Visual.ExtentM });
+		BoxDamage.FirePoints.push_back({ 0.0, 0.0, 0.2 * Visual.ExtentM });
+		Visual.Damage = MakeShared<const GeoWorld::Models::FDamageModel, ESPMode::ThreadSafe>(MoveTemp(BoxDamage));
+	}
 	Visual.LabelText = LabelText(Record, Visual);
 	Visual.Actor = Actor;
 	return Actor;
@@ -1009,7 +1039,8 @@ void UGeoEntitySubsystem::ApplyRig(FVisual& Visual, const FVector* Camera) const
 		}
 		if (Camera && (!Part.Switches.empty() || !Part.Lods.empty()))
 		{
-			const bool bVisible = GeoWorld::Models::IsPartVisible(Rig, Part, Visual.RigState, CameraRoot);
+			// Una parte volata via (il danno) resta nascosta.
+			const bool bVisible = GeoWorld::Models::IsPartVisible(Rig, Part, Visual.RigState, CameraRoot) && !Visual.HiddenParts.Contains(Index);
 			if (Component->IsVisible() != bVisible) { Component->SetVisibility(bVisible, false); }
 		}
 	}
@@ -1363,7 +1394,9 @@ void UGeoEntitySubsystem::DriveVisual(FVisual& Visual, const FEntityRecord& Reco
 
 	bool bChanged = false;
 	// Senza descrittore, sequenze o pose a mano non c'e' niente da guidare: i DOF restano come sono.
-	if (!Bound.IsEmpty() || bSequences || bManual)
+	// Distrutta: le articolazioni si bloccano dove sono.
+	const bool bDestroyed = CurrentDamageLook(Record, Now).Level >= GeoWorld::Models::DamageDestroyed;
+	if (!bDestroyed && (!Bound.IsEmpty() || bSequences || bManual))
 	{
 		GeoWorld::Models::FDriveInputs In;
 		In.Time = Now;
@@ -1939,6 +1972,8 @@ void UGeoEntitySubsystem::DescribeDescriptor(const GeoWorld::Models::FModelRig& 
 
 bool UGeoEntitySubsystem::IsEngineOn(const FEntityRecord& Record) const
 {
+	// Distrutta: il motore e' spento (anche se il protocollo dice il contrario).
+	if (CurrentDamageLook(Record, FPlatformTime::Seconds()).Level >= GeoWorld::Models::DamageDestroyed) { return false; }
 	if (const bool* Commanded = CommandedEngine.Find(Record.Key)) { return *Commanded; }
 	return Record.Appearance.bEngineOn;
 }
@@ -2035,6 +2070,8 @@ void UGeoEntitySubsystem::UpdateThermal(double Now)
 		In.GroundSpeed = FMath::Sqrt(Ned.X * Ned.X + Ned.Y * Ned.Y);
 		In.AirSpeed = FVector(Ned.X - WindNorth, Ned.Y - WindEast, -Ned.Z - WindUp).Size();
 		In.bEngineOn = IsEngineOn(Record);
+		// Il fuoco del danno scalda le superfici (e un mezzo bruciato resta caldo a lungo).
+		In.FirePowerPerArea = CurrentDamageLook(Record, Now).bFire ? GeoWorld::Models::ThermalFireFlux : 0.0;
 
 		FThermalTrack& Track = ThermalTracks.FindOrAdd(Record.Key);
 		if (Visual) { Track.ExtentM = Visual->ExtentM; }
@@ -2157,6 +2194,9 @@ void UGeoEntitySubsystem::RestoreThermalView(FVisual& Visual, const FEntityRecor
 	Visual.bThermalShown = false;
 	Visual.ThermalMaterials.Reset();
 	Visual.PartZonesModel = nullptr;
+	// I materiali tornano quelli di serie: l'annerito del danno si rimette al prossimo frame.
+	Visual.CharMaterials.Reset();
+	Visual.AppliedChar = 0.0;
 	AActor* Actor = Visual.Actor.Get();
 	if (!Actor) { return; }
 	// Le mesh dei modelli hanno i loro materiali: basta togliere quello messo sopra. Le scatole riprendono il colore della fazione.
@@ -2524,6 +2564,9 @@ void UGeoEntitySubsystem::UpdateCollisions(double Now)
 			Location = FVector(Unreal.X, Unreal.Y, Unreal.Z);
 		}
 		OnEntityCollision.Broadcast(LabelA, LabelB, Location, static_cast<float>(NormalSpeed), static_cast<float>(Energy));
+		// Il danno: l'energia sulle parti che si sono toccate (il terreno non si rompe).
+		ApplyDamage(Touch.A, Touch.PartA, Energy, Now);
+		if (!Touch.bTerrain) { ApplyDamage(Touch.B, Touch.PartB, Energy, Now); }
 	}
 }
 
@@ -2717,5 +2760,564 @@ bool UGeoEntitySubsystem::DescribeEntityShapes(const FString& Who, TArray<FStrin
 		}
 	}
 	for (const std::string& Warning : Model.Warnings) { OutLines.Add(TEXT("  avviso: ") + ToFString(Warning)); }
+	return true;
+}
+
+// ============================================================================
+//  Il danno (docs/modelli-design.md, sezione 17)
+// ============================================================================
+
+namespace
+{
+	/** L'alto geodetico (versore ECEF) in un punto. */
+	Core::FEcef EntityGeodeticUp(const Core::FEcef& Point)
+	{
+		const Core::FGeodetic G = Core::EcefToGeodetic(Point);
+		return Core::FEcef{ std::cos(G.LatRad) * std::cos(G.LonRad), std::cos(G.LatRad) * std::sin(G.LonRad), std::sin(G.LatRad) };
+	}
+}
+
+GeoWorld::Models::FDamageLook UGeoEntitySubsystem::CurrentDamageLook(const FEntityRecord& Record, double Now) const
+{
+	static const GeoWorld::Models::FDamageState Intact;
+	const GeoWorld::Models::FDamageState* State = DamageStates.Find(Record.Key);
+	double BurnMinutes = 10.0;
+	if (const FVisual* Visual = Visuals.Find(Record.Key))
+	{
+		if (Visual->Damage.IsValid()) { BurnMinutes = Visual->Damage->BurnMinutes; }
+	}
+	return GeoWorld::Models::DamageLook(static_cast<int32>(Record.Appearance.Damage), Record.Appearance.bSmoke, Record.Appearance.bFlames,
+		State ? *State : Intact, BurnMinutes, Now);
+}
+
+void UGeoEntitySubsystem::ApplyDamage(const FEntityKey& Key, int32 Part, double EnergyJ, double Now)
+{
+	const FEntityRecord* Record = Registry.Find(Key);
+	if (!Record) { return; }
+	const FVisual* Visual = Visuals.Find(Key);
+	GeoWorld::Models::FDamageState& State = DamageStates.FindOrAdd(Key);
+	const bool bRig = Visual && Visual->FileModel.IsValid() && Visual->FileModel->Rig.IsValid();
+	GeoWorld::Models::InitDamage(State, bRig ? Visual->FileModel->Rig->Parts.size() : 1);
+	// La robustezza: quella del descrittore, o 50 J per chilo (un'auto di 1500 kg: 75 kJ per parte).
+	double Toughness = Visual && Visual->Damage.IsValid() ? Visual->Damage->ToughnessJ : 0.0;
+	if (Toughness <= 0.0) { Toughness = MassOf(*Record, Visual) * EntityToughnessPerKg; }
+	const int32 Before = State.Level;
+	GeoWorld::Models::ApplyImpact(State, Part, EnergyJ, Toughness, Now);
+	if (State.Level != Before)
+	{
+		UE_LOG(LogGeoWorld, Log, TEXT("[GeoEntities] %s: danno %s (%.0f kJ)"), *EntityRecordLabel(*Record),
+			UTF8_TO_TCHAR(GeoWorld::Models::DamageLevelName(State.Level)), EnergyJ / 1000.0);
+	}
+}
+
+void UGeoEntitySubsystem::UpdateDamage(double Now, double DeltaSeconds)
+{
+	for (TPair<FEntityKey, FVisual>& Pair : Visuals)
+	{
+		FVisual& Visual = Pair.Value;
+		const FEntityRecord* Record = Registry.Find(Pair.Key);
+		if (!Record || !Visual.Actor.IsValid()) { continue; }
+		const GeoWorld::Models::FDamageLook Look = CurrentDamageLook(*Record, Now);
+		const bool bRig = Visual.FileModel.IsValid() && Visual.FileModel->Rig.IsValid() && Visual.Parts.Num() > 0;
+		if (Look.Level != Visual.AppliedDamageLevel)
+		{
+			// Lo switch del danno del modello, se c'e'.
+			if (bRig && Visual.Damage.IsValid())
+			{
+				const int32 Mask = GeoWorld::Models::DamageSwitchMask(*Visual.Damage, Look.Level);
+				const int32 Switch = Visual.Damage->Switch;
+				if (Mask >= 0 && Switch >= 0 && static_cast<size_t>(Switch) < Visual.RigState.Masks.size())
+				{
+					Visual.RigState.Masks[static_cast<size_t>(Switch)] = Mask;
+					ApplyRig(Visual, bHaveLastCamera ? &LastCamera : nullptr);
+				}
+			}
+			// Distrutta: le parti volano via. Riparata: tornano.
+			if (Look.Level >= GeoWorld::Models::DamageDestroyed && !Visual.bDetached)
+			{
+				SpawnDebris(*Record, Visual, Now);
+				Visual.bDetached = true;
+			}
+			else if (Look.Level < GeoWorld::Models::DamageDestroyed && Visual.bDetached)
+			{
+				for (const int32 Part : Visual.HiddenParts)
+				{
+					if (Visual.Parts.IsValidIndex(Part) && Visual.Parts[Part].IsValid()) { Visual.Parts[Part]->SetVisibility(true, true); }
+				}
+				Visual.HiddenParts.Reset();
+				Visual.bDetached = false;
+			}
+			Visual.AppliedDamageLevel = Look.Level;
+		}
+		if (!Visual.bThermalShown && FMath::Abs(Look.Char - Visual.AppliedChar) > 0.01) { ApplyCharLook(Visual, Look.Char, *Record); }
+		UpdateEffects(Visual, *Record, Look, Now, DeltaSeconds);
+	}
+	UpdateDebris(DeltaSeconds);
+}
+
+void UGeoEntitySubsystem::ApplyCharLook(FVisual& Visual, double Char, const FEntityRecord& Record)
+{
+	AActor* Actor = Visual.Actor.Get();
+	if (!Actor) { return; }
+	if (Char <= 0.001)
+	{
+		ClearCharLook(Visual, &Record);
+		Visual.AppliedChar = 0.0;
+		return;
+	}
+	// Una volta i materiali anneriti (copie per questa entita': gli altri con lo stesso modello restano puliti), poi solo il colore.
+	if (Visual.CharMaterials.Num() == 0)
+	{
+		if (Visual.Parts.Num() > 0)
+		{
+			for (const TWeakObjectPtr<USceneComponent>& Part : Visual.Parts)
+			{
+				UStaticMeshComponent* Mesh = Cast<UStaticMeshComponent>(Part.Get());
+				if (!Mesh) { continue; }
+				for (int32 Slot = 0; Slot < Mesh->GetNumMaterials(); ++Slot)
+				{
+					UMaterialInterface* Original = Mesh->GetMaterial(Slot);
+					if (!Original) { continue; }
+					UMaterialInstanceDynamic* Copy = UMaterialInstanceDynamic::Create(Original, Actor);
+					Mesh->SetMaterial(Slot, Copy);
+					Visual.CharMaterials.Add(FVisual::FCharMaterial{ Mesh, Slot, Copy });
+				}
+			}
+		}
+		else
+		{
+			// Le scatole: il colore della fazione, sempre piu' scuro (Slot -1).
+			UMaterialInterface* Box = MaterialFor(Record.Force, Visual.bFallback);
+			TArray<UStaticMeshComponent*> Meshes;
+			Actor->GetComponents<UStaticMeshComponent>(Meshes);
+			UMaterialInstanceDynamic* Copy = Box ? UMaterialInstanceDynamic::Create(Box, Actor) : nullptr;
+			for (UStaticMeshComponent* Mesh : Meshes)
+			{
+				if (!Copy || !CubeMesh.IsValid() || Mesh->GetStaticMesh() != CubeMesh.Get()) { continue; }
+				Mesh->SetMaterial(0, Copy);
+				Visual.CharMaterials.Add(FVisual::FCharMaterial{ Mesh, -1, Copy });
+			}
+		}
+	}
+	const float Keep = static_cast<float>(1.0 - 0.85 * FMath::Clamp(Char, 0.0, 1.0));
+	const FLinearColor Tint(Keep, Keep * 0.97f, Keep * 0.94f);
+	const int32 ForceSlot = Visual.bFallback ? 4 : FMath::Clamp(static_cast<int32>(Record.Force), 0, 3);
+	for (const FVisual::FCharMaterial& Entry : Visual.CharMaterials)
+	{
+		UMaterialInstanceDynamic* Material = Entry.Material.Get();
+		if (!Material) { continue; }
+		if (Entry.Slot >= 0) { Material->SetVectorParameterValue(TEXT("Tint"), Tint); }
+		else { Material->SetVectorParameterValue(TEXT("Color"), EntityForceColours[ForceSlot] * Tint); }
+	}
+	Visual.AppliedChar = Char;
+}
+
+void UGeoEntitySubsystem::ClearCharLook(FVisual& Visual, const FEntityRecord* Record)
+{
+	UMaterialInterface* Box = Record ? MaterialFor(Record->Force, Visual.bFallback) : nullptr;
+	for (const FVisual::FCharMaterial& Entry : Visual.CharMaterials)
+	{
+		UStaticMeshComponent* Mesh = Entry.Component.Get();
+		if (!Mesh) { continue; }
+		if (Entry.Slot >= 0) { Mesh->SetMaterial(Entry.Slot, nullptr); }
+		else if (Box) { Mesh->SetMaterial(0, Box); }
+	}
+	Visual.CharMaterials.Reset();
+}
+
+void UGeoEntitySubsystem::UpdateEffects(FVisual& Visual, const FEntityRecord& Record, const GeoWorld::Models::FDamageLook& Look, double Now, double DeltaSeconds)
+{
+	AActor* Actor = Visual.Actor.Get();
+	if (!Actor || !Visual.Damage.IsValid()) { return; }
+	if (!Look.bSmoke && !Look.bFire && Visual.Effects.Num() == 0) { return; }
+	UWorld* World = GetWorld();
+	const UGeoreferenceSubsystem* Georeference = World ? World->GetSubsystem<UGeoreferenceSubsystem>() : nullptr;
+	if (!Georeference) { return; }
+	if (!SphereMesh.IsValid())
+	{
+		SphereMesh.Reset(LoadObject<UStaticMesh>(nullptr, EntitySphereMeshPath, nullptr, LOAD_NoWarn | LOAD_Quiet));
+		if (!SphereMesh.IsValid()) { return; }
+	}
+	if (!EffectMaterial.IsValid())
+	{
+		UMaterialInterface* Translucent = LoadObject<UMaterialInterface>(nullptr, EntityEffectMaterialPath, nullptr, LOAD_NoWarn | LOAD_Quiet);
+		bEffectTranslucent = Translucent != nullptr;
+		EffectMaterial.Reset(Translucent ? Translucent : LoadObject<UMaterialInterface>(nullptr, EntityMaterialPath, nullptr, LOAD_NoWarn | LOAD_Quiet));
+		if (!EffectMaterial.IsValid()) { return; }
+	}
+	USceneComponent* Root = Actor->GetRootComponent();
+	// Gli emettitori, una volta: uno per punto del fumo e uno per punto del fuoco, ognuno con le sue sfere.
+	if (Visual.Effects.Num() == 0)
+	{
+		const auto AddEmitter = [&](int32 Point, bool bFire)
+		{
+			const int32 Capacity = bFire ? EntityFirePuffs : EntitySmokePuffs;
+			FVisual::FEffectVisual& Effect = Visual.Effects.AddDefaulted_GetRef();
+			Effect.Emitter = GeoWorld::Models::FPuffEmitter(static_cast<size_t>(Capacity), static_cast<uint32_t>(GetTypeHash(Record.Key)) + static_cast<uint32_t>(Point * 2 + (bFire ? 1 : 0)));
+			Effect.Point = Point;
+			Effect.bFire = bFire;
+			for (int32 Index = 0; Index < Capacity; ++Index)
+			{
+				UStaticMeshComponent* Puff = NewObject<UStaticMeshComponent>(Actor);
+				Puff->SetMobility(EComponentMobility::Movable);
+				Puff->SetStaticMesh(SphereMesh.Get());
+				Puff->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+				Puff->SetCastShadow(false);
+				// La posizione la decide lo sbuffo (nel mondo), non l'attore.
+				Puff->SetUsingAbsoluteLocation(true);
+				Puff->SetUsingAbsoluteRotation(true);
+				Puff->SetUsingAbsoluteScale(true);
+				UMaterialInstanceDynamic* Material = UMaterialInstanceDynamic::Create(EffectMaterial.Get(), Actor);
+				Puff->SetMaterial(0, Material);
+				Puff->SetVisibility(false);
+				if (Root) { Puff->SetupAttachment(Root); }
+				Puff->RegisterComponent();
+				Effect.Components.Add(Puff);
+				Effect.Materials.Add(Material);
+			}
+		};
+		for (int32 Point = 0; Point < static_cast<int32>(Visual.Damage->SmokePoints.size()); ++Point) { AddEmitter(Point, false); }
+		for (int32 Point = 0; Point < static_cast<int32>(Visual.Damage->FirePoints.size()); ++Point) { AddEmitter(Point, true); }
+	}
+
+	GeoWorld::Models::FAffine RootToWorld;
+	if (!RootToEcef(Record, Visual, Now, RootToWorld)) { return; }
+	const Core::FEcef RootPoint{ RootToWorld.T[0], RootToWorld.T[1], RootToWorld.T[2] };
+	const Core::FEcef Up = EntityGeodeticUp(RootPoint);
+	// Il vento di riferimento, dagli assi locali (nord, est) all'ECEF.
+	Core::FEcef Wind{ 0.0, 0.0, 0.0 };
+	if (const UGeoWeatherSubsystem* Weather = World->GetSubsystem<UGeoWeatherSubsystem>())
+	{
+		const GeoWorld::Weather::FWind Reference = Weather->GetReferenceWind();
+		double North = 0.0, East = 0.0;
+		Reference.Toward(North, East);
+		const Core::FGeodetic G = Core::EcefToGeodetic(RootPoint);
+		const Core::FEcef EastAxis{ -std::sin(G.LonRad), std::cos(G.LonRad), 0.0 };
+		const Core::FEcef NorthAxis{ -std::sin(G.LatRad) * std::cos(G.LonRad), -std::sin(G.LatRad) * std::sin(G.LonRad), std::cos(G.LatRad) };
+		Wind = (EastAxis * East + NorthAxis * North) * Reference.SpeedMs;
+	}
+	// La luce propria del fuoco va scalata con la luce della scena: di giorno 20 sarebbe niente.
+	double GlowScale = 1.0;
+	if (const UGeoSkySubsystem* Sky = World->GetSubsystem<UGeoSkySubsystem>())
+	{
+		GlowScale = FMath::Max(1.0, Sky->GetSceneLux() / (GeoWorld::Models::ThermalConstants::Pi * 20.0));
+	}
+	const FGeoreferenceSnapshot Snapshot = Georeference->GetSnapshot();
+	const double UpArray[3] = { Up.X, Up.Y, Up.Z }, WindArray[3] = { Wind.X, Wind.Y, Wind.Z };
+	bool bAnyAlive = false;
+	for (FVisual::FEffectVisual& Effect : Visual.Effects)
+	{
+		const std::vector<std::array<double, 3>>& Points = Effect.bFire ? Visual.Damage->FirePoints : Visual.Damage->SmokePoints;
+		if (!Points.empty() && static_cast<size_t>(Effect.Point) < Points.size())
+		{
+			const GeoWorld::Models::FPuffSettings Settings = GeoWorld::Models::FitPuffsToCapacity(
+				Effect.bFire ? GeoWorld::Models::FireSettings(Visual.ExtentM) : GeoWorld::Models::SmokeSettings(Look.SmokeAmount, Visual.ExtentM),
+				static_cast<size_t>(Effect.Components.Num()));
+			double Source[3];
+			const double Local[3] = { Points[static_cast<size_t>(Effect.Point)][0], Points[static_cast<size_t>(Effect.Point)][1], Points[static_cast<size_t>(Effect.Point)][2] };
+			RootToWorld.ApplyPoint(Local, Source);
+			GeoWorld::Models::StepPuffs(Effect.Emitter, Settings, Source, UpArray, WindArray, DeltaSeconds, Effect.bFire ? Look.bFire : Look.bSmoke);
+			const FLinearColor Colour(static_cast<float>(Settings.Colour[0]), static_cast<float>(Settings.Colour[1]), static_cast<float>(Settings.Colour[2]));
+			for (int32 Index = 0; Index < Effect.Components.Num() && static_cast<size_t>(Index) < Effect.Emitter.Puffs.size(); ++Index)
+			{
+				UStaticMeshComponent* Puff = Effect.Components[Index].Get();
+				UMaterialInstanceDynamic* Material = Effect.Materials.IsValidIndex(Index) ? Effect.Materials[Index].Get() : nullptr;
+				if (!Puff) { continue; }
+				const GeoWorld::Models::FPuff& State = Effect.Emitter.Puffs[static_cast<size_t>(Index)];
+				const double Opacity = State.bAlive ? GeoWorld::Models::PuffOpacity(State, Settings) : 0.0;
+				// Senza il materiale traslucido le sfere sono opache: si mostrano solo quelle ben visibili.
+				const bool bShow = State.bAlive && Opacity > (bEffectTranslucent ? 0.005 : 0.15);
+				if (Puff->IsVisible() != bShow) { Puff->SetVisibility(bShow); }
+				if (!bShow) { continue; }
+				bAnyAlive = true;
+				const Core::FUnrealPos Where = Snapshot.Georeference.EcefToUnreal(Core::FEcef{ State.Position[0], State.Position[1], State.Position[2] });
+				// La sfera del motore e' larga 1 m a scala 1: la scala e' il diametro in metri.
+				Puff->SetWorldLocation(FVector(Where.X, Where.Y, Where.Z));
+				Puff->SetWorldScale3D(FVector(GeoWorld::Models::PuffSize(State, Settings)));
+				if (!Material) { continue; }
+				if (bEffectTranslucent)
+				{
+					Material->SetVectorParameterValue(TEXT("Colour"), Colour);
+					Material->SetScalarParameterValue(TEXT("Opacity"), static_cast<float>(Opacity));
+					Material->SetScalarParameterValue(TEXT("Glow"), static_cast<float>(Settings.Glow * GlowScale));
+				}
+				else
+				{
+					Material->SetVectorParameterValue(TEXT("Color"), Colour);
+				}
+			}
+		}
+		bAnyAlive = bAnyAlive || Effect.Emitter.AliveCount() > 0;
+	}
+	// Spento tutto e niente piu' da emettere: via le sfere.
+	if (!bAnyAlive && !Look.bSmoke && !Look.bFire)
+	{
+		for (FVisual::FEffectVisual& Effect : Visual.Effects)
+		{
+			for (const TWeakObjectPtr<UStaticMeshComponent>& Puff : Effect.Components) { if (Puff.IsValid()) { Puff->DestroyComponent(); } }
+		}
+		Visual.Effects.Reset();
+	}
+}
+
+void UGeoEntitySubsystem::SpawnDebris(const FEntityRecord& Record, FVisual& Visual, double Now)
+{
+	if (!Visual.Damage.IsValid() || !Visual.FileModel.IsValid() || !Visual.FileModel->Rig.IsValid()) { return; }
+	UWorld* World = GetWorld();
+	if (!World) { return; }
+	const GeoWorld::Models::FModelRig& Rig = *Visual.FileModel->Rig;
+	// Gia' volate via (l'attore e' stato rifatto): si nascondono e basta.
+	const bool bAlready = DebrisSpawned.Contains(Record.Key);
+	GeoWorld::Models::FAffine RootToWorld;
+	if (!RootToEcef(Record, Visual, Now, RootToWorld)) { return; }
+	const Core::FEcef Velocity = Registry.PoseAt(Record, Now).Velocity;
+	const Core::FEcef RootPoint{ RootToWorld.T[0], RootToWorld.T[1], RootToWorld.T[2] };
+	const Core::FEcef Up = EntityGeodeticUp(RootPoint);
+	const Core::FGeodetic RootWhere = Core::EcefToGeodetic(RootPoint);
+	double Ground = RootWhere.HeightM;
+	UGeoPositionHudSubsystem::GroundHeightAt(World, RootWhere.LonRad / Core::DegToRad, RootWhere.LatRad / Core::DegToRad, Ground);
+	for (const int32 Part : Visual.Damage->Detach)
+	{
+		if (!Visual.Parts.IsValidIndex(Part) || !Visual.Parts[Part].IsValid()) { continue; }
+		USceneComponent* Source = Visual.Parts[Part].Get();
+		Source->SetVisibility(false, true);
+		Visual.HiddenParts.AddUnique(Part);
+		if (bAlready) { continue; }
+		if (!DebrisActor.IsValid())
+		{
+			FActorSpawnParameters Parameters;
+			Parameters.ObjectFlags |= RF_Transient;
+			AActor* Holder = World->SpawnActor<AActor>(AActor::StaticClass(), Parameters);
+			if (!Holder) { return; }
+			USceneComponent* HolderRoot = NewObject<USceneComponent>(Holder, TEXT("Root"));
+			Holder->SetRootComponent(HolderRoot);
+			HolderRoot->RegisterComponent();
+#if WITH_EDITOR
+			Holder->SetActorLabel(TEXT("Detriti delle entita'"));
+#endif
+			DebrisActor = Holder;
+		}
+		AActor* Holder = DebrisActor.Get();
+		// Il pezzo: la mesh della parte (e quelle delle sue figlie attaccate sotto, come nel modello).
+		UStaticMeshComponent* Piece = NewObject<UStaticMeshComponent>(Holder);
+		Piece->SetMobility(EComponentMobility::Movable);
+		Piece->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Piece->SetUsingAbsoluteLocation(true);
+		Piece->SetUsingAbsoluteRotation(true);
+		Piece->SetUsingAbsoluteScale(true);
+		if (const UStaticMeshComponent* SourceMesh = Cast<UStaticMeshComponent>(Source))
+		{
+			Piece->SetStaticMesh(SourceMesh->GetStaticMesh());
+			for (int32 Slot = 0; Slot < SourceMesh->GetNumMaterials(); ++Slot) { Piece->SetMaterial(Slot, SourceMesh->GetMaterial(Slot)); }
+		}
+		Piece->SetupAttachment(Holder->GetRootComponent());
+		// Il rig e' in metri: la scala del pezzo e' quella di "Modello".
+		Piece->SetWorldScale3D(FVector(Units::MetersToUu));
+		Piece->RegisterComponent();
+		TFunction<void(int32, USceneComponent*)> AddChildren = [&](int32 ParentPart, USceneComponent* ParentComponent)
+		{
+			for (int32 Child = 0; Child < static_cast<int32>(Rig.Parts.size()); ++Child)
+			{
+				if (Rig.Parts[static_cast<size_t>(Child)].Parent != ParentPart || !Visual.Parts.IsValidIndex(Child)) { continue; }
+				UStaticMeshComponent* ChildPiece = NewObject<UStaticMeshComponent>(Holder);
+				ChildPiece->SetMobility(EComponentMobility::Movable);
+				ChildPiece->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+				if (const UStaticMeshComponent* ChildMesh = Cast<UStaticMeshComponent>(Visual.Parts[Child].Get()))
+				{
+					ChildPiece->SetStaticMesh(ChildMesh->GetStaticMesh());
+					for (int32 Slot = 0; Slot < ChildMesh->GetNumMaterials(); ++Slot) { ChildPiece->SetMaterial(Slot, ChildMesh->GetMaterial(Slot)); }
+				}
+				ChildPiece->SetupAttachment(ParentComponent);
+				ChildPiece->SetRelativeTransform(AffineToTransform(GeoWorld::Models::PartTransform(Rig.Parts[static_cast<size_t>(Child)], Visual.RigState, static_cast<size_t>(Child))));
+				ChildPiece->RegisterComponent();
+				AddChildren(Child, ChildPiece);
+			}
+		};
+		AddChildren(Part, Piece);
+
+		// La fisica: dove sta la parte adesso, la velocita' dell'entita' piu' un salto in su e un po' di lato, e una rotazione a caso.
+		const GeoWorld::Models::FAffine PartWorld = RootToWorld * GeoWorld::Models::PartToRoot(Rig, Visual.RigState, Part);
+		FDebrisVisual Flying;
+		for (int32 I = 0; I < 3; ++I) { Flying.Physics.Position[I] = PartWorld.T[I]; }
+		for (int32 A = 0; A < 3; ++A)
+		{
+			const double Length = FMath::Sqrt(PartWorld.M[0][A] * PartWorld.M[0][A] + PartWorld.M[1][A] * PartWorld.M[1][A] + PartWorld.M[2][A] * PartWorld.M[2][A]);
+			for (int32 I = 0; I < 3; ++I) { Flying.Physics.Axes[I][A] = Length > 1e-9 ? PartWorld.M[I][A] / Length : (I == A ? 1.0 : 0.0); }
+		}
+		const Core::FEcef Side{ FMath::FRandRange(-3.0, 3.0), FMath::FRandRange(-3.0, 3.0), FMath::FRandRange(-3.0, 3.0) };
+		const Core::FEcef Launch = Velocity + Up * FMath::FRandRange(9.0, 14.0) + (Side - Up * Side.Dot(Up));
+		Flying.Physics.Velocity[0] = Launch.X;
+		Flying.Physics.Velocity[1] = Launch.Y;
+		Flying.Physics.Velocity[2] = Launch.Z;
+		for (double& W : Flying.Physics.Spin) { W = FMath::FRandRange(-2.5, 2.5); }
+		Flying.Component = Piece;
+		Flying.FallbackGroundM = Ground;
+		Debris.Add(Flying);
+		if (Debris.Num() > EntityMaxDebris)
+		{
+			if (UStaticMeshComponent* Oldest = Debris[0].Component.Get()) { Oldest->DestroyComponent(); }
+			Debris.RemoveAt(0);
+		}
+	}
+	DebrisSpawned.Add(Record.Key);
+}
+
+void UGeoEntitySubsystem::UpdateDebris(double DeltaSeconds)
+{
+	if (Debris.Num() == 0) { return; }
+	UWorld* World = GetWorld();
+	const UGeoreferenceSubsystem* Georeference = World ? World->GetSubsystem<UGeoreferenceSubsystem>() : nullptr;
+	if (!Georeference) { return; }
+	const FGeoreferenceSnapshot Snapshot = Georeference->GetSnapshot();
+	const auto ToUnreal = [&Snapshot](const Core::FEcef& P)
+	{
+		const Core::FUnrealPos U = Snapshot.Georeference.EcefToUnreal(P);
+		return FVector(U.X, U.Y, U.Z);
+	};
+	const Entities::FGroundSampler Ground = [World](double LatDeg, double LonDeg, double& OutHeight) { return UGeoPositionHudSubsystem::GroundHeightAt(World, LonDeg, LatDeg, OutHeight); };
+	for (int32 Index = Debris.Num() - 1; Index >= 0; --Index)
+	{
+		FDebrisVisual& Flying = Debris[Index];
+		UStaticMeshComponent* Piece = Flying.Component.Get();
+		Flying.Life += DeltaSeconds;
+		if (!Piece || Flying.Life > EntityDebrisLifeS)
+		{
+			if (Piece) { Piece->DestroyComponent(); }
+			Debris.RemoveAt(Index);
+			continue;
+		}
+		const Core::FEcef Before{ Flying.Physics.Position[0], Flying.Physics.Position[1], Flying.Physics.Position[2] };
+		const Core::FEcef Up = EntityGeodeticUp(Before);
+		double Above = 0.0;
+		if (!Entities::HeightAboveTerrain(Before, Ground, Above)) { Above = Core::EcefToGeodetic(Before).HeightM - Flying.FallbackGroundM; }
+		const double UpArray[3] = { Up.X, Up.Y, Up.Z };
+		// Il punto piu' basso del pezzo e' un po' sotto la sua origine: mezzo metro.
+		GeoWorld::Models::StepDebris(Flying.Physics, UpArray, Above - 0.5, DeltaSeconds);
+		const Core::FEcef Now{ Flying.Physics.Position[0], Flying.Physics.Position[1], Flying.Physics.Position[2] };
+		const FVector Location = ToUnreal(Now);
+		FVector Axes[3];
+		for (int32 A = 0; A < 3; ++A)
+		{
+			const Core::FEcef Tip = Now + Core::FEcef{ Flying.Physics.Axes[0][A], Flying.Physics.Axes[1][A], Flying.Physics.Axes[2][A] };
+			Axes[A] = (ToUnreal(Tip) - Location).GetSafeNormal();
+		}
+		const FMatrix Rotation(FPlane(Axes[0], 0.0), FPlane(Axes[1], 0.0), FPlane(Axes[2], 0.0), FPlane(0.0, 0.0, 0.0, 1.0));
+		Piece->SetWorldLocationAndRotation(Location, Rotation.ToQuat());
+	}
+}
+
+void UGeoEntitySubsystem::DestroyAllDebris()
+{
+	for (FDebrisVisual& Flying : Debris)
+	{
+		if (UStaticMeshComponent* Piece = Flying.Component.Get()) { Piece->DestroyComponent(); }
+	}
+	Debris.Reset();
+	if (AActor* Holder = DebrisActor.Get()) { Holder->Destroy(); }
+	DebrisActor.Reset();
+}
+
+bool UGeoEntitySubsystem::SetEntityDamageLevel(const FString& Who, int32 Level, FString& OutMessage)
+{
+	FEntityKey Key;
+	FString Label;
+	if (!FindRecordKey(Who, Key, Label))
+	{
+		OutMessage = FString::Printf(TEXT("'%s': nessuna entita' con questo nome"), *Who);
+		return false;
+	}
+	const FEntityRecord* Record = Registry.Find(Key);
+	const FVisual* Visual = Visuals.Find(Key);
+	GeoWorld::Models::FDamageState& State = DamageStates.FindOrAdd(Key);
+	const bool bRig = Visual && Visual->FileModel.IsValid() && Visual->FileModel->Rig.IsValid();
+	GeoWorld::Models::InitDamage(State, bRig ? Visual->FileModel->Rig->Parts.size() : 1);
+	if (Level < 0)
+	{
+		GeoWorld::Models::RepairDamage(State);
+		DebrisSpawned.Remove(Key);
+		const int32 Protocol = Record ? static_cast<int32>(Record->Appearance.Damage) : 0;
+		OutMessage = Protocol > 0 ? FString::Printf(TEXT("%s: riparata (ma il protocollo dice ancora danno %s)"), *Label, UTF8_TO_TCHAR(GeoWorld::Models::DamageLevelName(Protocol)))
+			: FString::Printf(TEXT("%s: riparata"), *Label);
+		return true;
+	}
+	GeoWorld::Models::SetDamageLevel(State, Level, FPlatformTime::Seconds());
+	OutMessage = FString::Printf(TEXT("%s: danno %s"), *Label, UTF8_TO_TCHAR(GeoWorld::Models::DamageLevelName(State.Level)));
+	return true;
+}
+
+bool UGeoEntitySubsystem::HitEntity(const FString& Who, const FString& Part, double EnergyJ, FString& OutMessage)
+{
+	FEntityKey Key;
+	FString Label;
+	if (!FindRecordKey(Who, Key, Label))
+	{
+		OutMessage = FString::Printf(TEXT("'%s': nessuna entita' con questo nome"), *Who);
+		return false;
+	}
+	int32 PartIndex = 0;
+	const FVisual* Visual = Visuals.Find(Key);
+	if (!Part.IsEmpty() && Visual && Visual->FileModel.IsValid() && Visual->FileModel->Rig.IsValid())
+	{
+		PartIndex = GeoWorld::Models::FindPartByName(*Visual->FileModel->Rig, std::string(TCHAR_TO_UTF8(*Part)));
+		if (PartIndex < 0)
+		{
+			OutMessage = FString::Printf(TEXT("%s: nessuna parte '%s' (geo.Entities.Dof %s per l'elenco)"), *Label, *Part, *Who);
+			return false;
+		}
+	}
+	ApplyDamage(Key, PartIndex, EnergyJ, FPlatformTime::Seconds());
+	const GeoWorld::Models::FDamageState* State = DamageStates.Find(Key);
+	OutMessage = FString::Printf(TEXT("%s: colpo di %.0f kJ, danno %s"), *Label, EnergyJ / 1000.0,
+		UTF8_TO_TCHAR(GeoWorld::Models::DamageLevelName(State ? State->Level : 0)));
+	return true;
+}
+
+bool UGeoEntitySubsystem::DescribeEntityDamage(const FString& Who, TArray<FString>& OutLines) const
+{
+	FEntityKey Key;
+	FString Label;
+	if (!FindRecordKey(Who, Key, Label))
+	{
+		OutLines.Add(FString::Printf(TEXT("'%s': nessuna entita' con questo nome"), *Who));
+		return false;
+	}
+	const FEntityRecord* Record = Registry.Find(Key);
+	if (!Record) { return false; }
+	const double Now = FPlatformTime::Seconds();
+	const GeoWorld::Models::FDamageLook Look = CurrentDamageLook(*Record, Now);
+	const GeoWorld::Models::FDamageState* State = DamageStates.Find(Key);
+	const FVisual* Visual = Visuals.Find(Key);
+	OutLines.Add(FString::Printf(TEXT("%s: danno %s (protocollo %s, nostro %s)%s%s"), *Label, UTF8_TO_TCHAR(GeoWorld::Models::DamageLevelName(Look.Level)),
+		UTF8_TO_TCHAR(GeoWorld::Models::DamageLevelName(static_cast<int32>(Record->Appearance.Damage))),
+		UTF8_TO_TCHAR(GeoWorld::Models::DamageLevelName(State ? State->Level : 0)), Look.bSmoke ? TEXT(", fumo") : TEXT(""), Look.bFire ? TEXT(", FUOCO") : TEXT("")));
+	double Toughness = Visual && Visual->Damage.IsValid() ? Visual->Damage->ToughnessJ : 0.0;
+	if (Toughness <= 0.0) { Toughness = MassOf(*Record, Visual) * EntityToughnessPerKg; }
+	OutLines.Add(FString::Printf(TEXT("  robustezza %.0f kJ per parte, massa %.0f kg"), Toughness / 1000.0, MassOf(*Record, Visual)));
+	const GeoWorld::Models::FModelRig* Rig = Visual && Visual->FileModel.IsValid() && Visual->FileModel->Rig.IsValid() ? Visual->FileModel->Rig.Get() : nullptr;
+	if (State)
+	{
+		for (size_t Part = 0; Part < State->Health.size(); ++Part)
+		{
+			if (State->Health[Part] >= 1.0) { continue; }
+			const FString Name = Rig && Part < Rig->Parts.size() ? ToFString(Rig->Parts[Part].Name) : FString::Printf(TEXT("parte %d"), static_cast<int32>(Part));
+			OutLines.Add(FString::Printf(TEXT("  %s: salute %.2f (1 integra, 0 distrutta)"), *Name, State->Health[Part]));
+		}
+	}
+	if (Visual && Visual->Damage.IsValid())
+	{
+		const GeoWorld::Models::FDamageModel& Model = *Visual->Damage;
+		FString Switch = TEXT("nessuno (l'entita' si annerisce soltanto)");
+		if (Rig && Model.Switch >= 0 && static_cast<size_t>(Model.Switch) < Rig->Switches.size())
+		{
+			Switch = FString::Printf(TEXT("'%s', maschere %d %d %d %d"), *ToFString(Rig->Switches[static_cast<size_t>(Model.Switch)].Name),
+				Model.Masks[0], Model.Masks[1], Model.Masks[2], Model.Masks[3]);
+		}
+		FString Detach;
+		for (const int32 Part : Model.Detach) { Detach += (Detach.IsEmpty() ? TEXT("") : TEXT(", ")) + (Rig ? ToFString(Rig->Parts[static_cast<size_t>(Part)].Name) : FString()); }
+		OutLines.Add(FString::Printf(TEXT("  switch del danno: %s; volano via: %s; %d punti di fumo, %d di fuoco; brucia %.0f minuti%s"), *Switch,
+			Detach.IsEmpty() ? TEXT("niente") : *Detach, static_cast<int32>(Model.SmokePoints.size()), static_cast<int32>(Model.FirePoints.size()), Model.BurnMinutes,
+			Model.bFromDescriptor ? TEXT(" (dal descrittore)") : TEXT(" (di serie)")));
+		for (const std::string& Warning : Model.Warnings) { OutLines.Add(TEXT("  avviso: ") + ToFString(Warning)); }
+	}
 	return true;
 }

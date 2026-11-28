@@ -127,6 +127,8 @@ possano leggere pezzi via rete senza scaricarlo tutto. (7)
 **Delegato** — un meccanismo di Unreal per "avvisami quando succede X".
 `OnGeoreferenceRebased` è un delegato. (2)
 
+**Detrito** — un pezzo di un'entità distrutta che vola via (la torretta di un carro): cade con la gravità, rimbalza sul terreno perdendo velocità (restituzione, attrito) e si ferma. Solo da vedere: non è un'entità del registro. (21)
+
 **DEM** (*Digital Elevation Model*) — una griglia di quote del terreno. (3)
 
 **Draco** — una compressione della geometria dei glTF (di Google). Non la leggiamo: un file che la richiede va riesportato senza (Blender lo fa). (21)
@@ -440,6 +442,8 @@ quote) o un'area (i pixel). Decide se il bordo è condiviso. (3, 7)
 
 **Seqlock** — un modo di leggere senza lock quello che un altro scrive: chi scrive porta una sequenza a un numero dispari prima e al pari dopo; chi legge la controlla prima e dopo la copia, e riprova se era dispari o è cambiata. (20)
 
+**Salute (di una parte)** — da 1 (integra) a 0 (distrutta): un urto di energia E le toglie E diviso la robustezza (i joule che servono per distruggerla). Il livello di danno dell'entità viene dalla salute delle sue parti. (21)
+
 **SGI** (`.rgb`, `.rgba`, `.int`, `.inta`) — il formato d'immagine di Silicon Graphics, quello delle texture di OpenFlight: i canali uno dopo l'altro, le righe dal basso, grezzi o compressi a corse. Lo decodifica `Models/SgiImage.h`. (21)
 
 **Scintillazione** — il tremolio delle stelle, dall'aria in movimento; piu' forte vicino all'orizzonte. I pianeti, che sono dischetti e non punti, non scintillano. (18)
@@ -455,6 +459,8 @@ quote) o un'area (i pixel). Decide se il bordo è condiviso. (3, 7)
 **Rifrazione** — l'aria piega la luce: un astro all'orizzonte sembra mezzo grado più alto di dove è. Al tramonto il sole è già sotto quando lo vediamo toccare l'orizzonte. (18)
 
 **Scavo** — abbassare le quote del terreno sotto l'acqua fino al fondale prima di costruirne la mesh, così l'acqua ha una profondità vera. Lo fa il terreno, con la funzione che gli consegna l'acqua (`SetHeightEditor`). (13)
+
+**Sbuffo** — una nuvoletta di fumo, fuoco o polvere: nasce da un emettitore, sale, si allarga, segue il vento e svanisce. In Unreal una sfera traslucida con i bordi sfumati (M_GeoEffect). (21)
 
 **Sodio (lampada al)** — la lampada arancione dei lampioni di una volta (sodio ad alta pressione). Tre comuni su quattro sono passati ai LED, bianchi: neutri sulle strade principali, caldi nei quartieri. (19)
 
@@ -705,6 +711,7 @@ il primo comando da provare quando non si vede niente. (6)
 | `Public/Models/Articulation.h`, `ModelDescriptor.h`, `RigDrive.h` | le articolazioni: convenzioni, curve, sequenze, catenaria; il descrittore del modello; chi muove le parti a ogni frame (puri) |
 | `Public/Models/Thermal.h` | la termica: zone, sole, cielo, convezione, Eulero implicito, zone di serie, falsi colori (puro) |
 | `Public/Models/Collision.h`, `Public/Entities/TerrainQuery.h` | le collisioni: scatole e capsule, assi separatori, segmenti, griglia, eventi; il terreno: HAT, segmenti, normale (puri) |
+| `Public/Models/Damage.h`, `Effects.h` | il danno: salute, livelli, switch, fumo e fuoco; gli sbuffi e i detriti (puri) |
 | `Private/ModelLibrary/GeoModelLibrary.cpp` | i modelli letti su un thread di lavoro, mesh, texture e materiali sul game thread |
 | `Public/Entities/SharedMemoryFormat.h` | il formato della memoria condivisa e il seqlock (puro) |
 | `Public/Sources/GeoEntitySource.h` | l'interfaccia di una sorgente, la coda MPSC |
@@ -716,7 +723,7 @@ il primo comando da provare quando non si vede niente. (6)
 
 | File | Contenuto |
 |---|---|
-| `Tools/StandaloneTests/*` | i diciassette eseguibili di test senza Unreal |
+| `Tools/StandaloneTests/*` | i diciotto eseguibili di test senza Unreal |
 | `Tools/StandaloneTests/make_blender_tank.py` | il carro della fixture `blender_tank.glb`, fatto con Blender |
 | `Tools/StandaloneTests/geomodel_info.cpp` | `geomodel_info`: cosa c'è dentro un modello (`.flt`, `.obj`, `.gltf`, `.glb`), senza Unreal |
 | `Tools/StandaloneTests/HlslShim.h` | quel tanto di HLSL che serve a compilare come C++ gli shader di nuvole, suolo, alberi, edifici e cielo |

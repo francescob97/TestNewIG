@@ -20,6 +20,7 @@
 #include "Entities/EntityRegistry.h"
 #include "Models/Articulation.h"
 #include "Models/Collision.h"
+#include "Models/Damage.h"
 #include "Models/ModelDescriptor.h"
 #include "Models/ModelLoader.h"
 #include "Models/ModelRig.h"
@@ -568,6 +569,11 @@ static void TestExampleDescriptor(const char* GlbPath, const char* JsonPath)
 	const bool bCollision = ParseCollisionSection(Desc.Raw["collision"], Rig, Collision);
 	Check(bCollision && std::fabs(Collision.MassKg - 42000.0) < 1e-9 && Collision.Shapes.size() == 3,
 		"la sezione 'collision': la massa, e senza forme le scatole delle tre parti");
+	FDamageModel Damage;
+	const bool bDamage = ParseDamageSection(Desc.Raw["damage"], Rig, Damage);
+	Check(bDamage && Damage.Warnings.empty() && Damage.Detach.size() == 1 && Damage.Detach[0] == FindPartByName(Rig, "torretta")
+		&& Damage.SmokePoints.size() == 1 && Damage.Switch < 0 && std::fabs(Damage.BurnMinutes - 8.0) < 1e-12,
+		"la sezione 'damage': la torretta vola via, fumo e fuoco dal retro, nessuno switch (il carro si annerisce)");
 
 	// Torretta a 90 gradi a destra e canna su di 10: la volata (5, 0, 1.9) gira attorno al perno della torretta
 	// (0, 0, 1.9) e si alza attorno al perno della canna (1, 0, 1.9, scritto nel descrittore).

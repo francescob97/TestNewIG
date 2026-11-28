@@ -4,7 +4,7 @@
 > Non modificarlo a mano: i controlli statici (`CheckSourceDiscipline.sh`, regola 7)
 > dicono quando e' indietro. In Unreal lo stesso elenco lo da' `geo.Help`.
 
-**184 comandi** in 14 gruppi.
+**185 comandi** in 14 gruppi.
 
 ## Come si usano
 
@@ -55,7 +55,7 @@
 - [Gli edifici](#gli-edifici) — `geo.Buildings.*`, 9 comandi
 - [Il cielo](#il-cielo) — `geo.Sky.*`, 18 comandi
 - [La camera di volo](#la-camera-di-volo) — `geo.Fly.*`, 2 comandi
-- [Entities](#entities) — `geo.Entities.*`, 28 comandi
+- [Entities](#entities) — `geo.Entities.*`, 29 comandi
 - [Lights](#lights) — `geo.Lights.*`, 11 comandi
 
 ## Generale
@@ -153,7 +153,7 @@ Le foto sul terreno, e i materiali di tutto il progetto (Fase 6).
 | `geo.Imagery.Budget <N>` | texture create per frame (default 4). |
 | `geo.Imagery.Stats` | Statistiche del drappeggio e dello streaming delle ortofoto. |
 | `geo.Imagery.Demo <cartella_terreno> <cartella_ortofoto>` | apre tutto e accende. |
-| `geo.Imagery.CreateMaterial` | Costruisce (o RIFA') in /GeoWorld/Materials: M_GeoTerrain (foto e strade dipinte), M_GeoRoad (strade 3D), M_GeoWater e MPC_GeoWater (acqua), MPC_GeoWeather, M_GeoPrecipitation, M_GeoLightning e M_GeoClouds (meteo), M_GeoVegetation (alberi), M_GeoBuilding (edifici), M_GeoNightSky (stelle e luna), M_GeoStars (stelle vere e pianeti), M_GeoStreetLight e M_GeoStreetLamp (lampioni), M_GeoEntity, M_GeoEntityMasked e M_GeoEntityTranslucent (i modelli delle entita'). *(solo nell'editor)* |
+| `geo.Imagery.CreateMaterial` | Costruisce (o RIFA') in /GeoWorld/Materials: M_GeoTerrain (foto e strade dipinte), M_GeoRoad (strade 3D), M_GeoWater e MPC_GeoWater (acqua), MPC_GeoWeather, M_GeoPrecipitation, M_GeoLightning e M_GeoClouds (meteo), M_GeoVegetation (alberi), M_GeoBuilding (edifici), M_GeoNightSky (stelle e luna), M_GeoStars (stelle vere e pianeti), M_GeoStreetLight e M_GeoStreetLamp (lampioni), M_GeoEntity, M_GeoEntityMasked e M_GeoEntityTranslucent (i modelli delle entita'), M_GeoEffect (fumo e fuoco delle entita'). *(solo nell'editor)* |
 
 ## Strade, ferrovie, piste
 
@@ -315,6 +315,7 @@ Solo in Play: velocita' proporzionale alla quota.
 | `geo.Entities.HOT [lat lon]` | la quota del terreno disegnato (ellissoidica) in un punto, o sotto la camera (Height Of Terrain, come la chiede CIGI). |
 | `geo.Entities.HAT <entita'>` | quanto un'entita' sta sopra il terreno disegnato (Height Above Terrain), m. |
 | `geo.Entities.LOS <da> <a>` | la linea di vista fra due entita' (o 'camera'): si vedono, o che cosa le separa (il terreno, un'altra entita' con la sua parte) e dove. |
+| `geo.Entities.Damage <entita'> [0\|1\|2\|3\|reset\|hit <parte> <kJ>]` | il danno: senza altro lo stato (livello, salute delle parti, fumo, fuoco); un livello (0 intatto .. 3 distrutto: brucia e le parti volano via), reset la ripara, hit un colpo di tanti kJ su una parte. |
 | `geo.Entities.Thermal [entita'] [soak]` | la termica: senza argomenti il mondo (sole, nuvole) e quante entita'; con un'entita' le sue zone (scafo, motore, scarico...) con le temperature; soak la porta a regime adesso (soak da solo: tutte). |
 | `geo.Entities.ThermalView [0\|1] [min max]` | i falsi colori: ogni parte del colore della temperatura della sua zona, da min (nero) a max (bianco) gradi; default -20 e 120. |
 | `geo.Entities.ThermalSpeed <volte>` | il tempo della termica: 1 come l'orologio, 60 un minuto al secondo (un motore si scalda in pochi secondi), 0 fermo. |
@@ -355,7 +356,7 @@ Non sono di GeoWorld, ma la documentazione li usa spesso.
 | File | Comandi |
 |---|---|
 | `Plugins/GeoWorld/Source/GeoCore/Private/GeoCoreModule.cpp` | 10 |
-| `Plugins/GeoWorld/Source/GeoEntities/Private/GeoEntitiesModule.cpp` | 28 |
+| `Plugins/GeoWorld/Source/GeoEntities/Private/GeoEntitiesModule.cpp` | 29 |
 | `Plugins/GeoWorld/Source/GeoRender/Private/GeoRenderModule.cpp` | 134 |
 | `Plugins/GeoWorld/Source/GeoTiles/Private/GeoTilesModule.cpp` | 10 |
 | `Plugins/GeoWorld/Source/GeoWorldEditor/Private/GeoTerrainMaterialFactory.cpp` | 1 |

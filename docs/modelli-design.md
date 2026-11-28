@@ -343,7 +343,7 @@ dover avere. In ordine di quanto si faranno sentire:
 ## 11. La scaletta
 
 Ogni pezzo si verifica prima del successivo; l'ordine si può cambiare. Da M1
-a M5 sono fatti: le sezioni dalla 12 alla 16 dicono cosa c'è.
+a M6 sono fatti: le sezioni dalla 12 alla 17 dicono cosa c'è.
 
 | | Pezzo | Si verifica con |
 |---|---|---|
@@ -958,3 +958,83 @@ con i sensori).
 M6: il danno. Gli ingressi (i bit di DIS, i comandi, le collisioni di
 questo pezzo), lo stato per entità e per parte, come si vede (lo switch del
 danno, il materiale bruciato, fumo e fuoco), il calore (la termica di M4).
+
+---
+
+## 17. Il sesto pezzo (M6): il danno
+
+### 17.1 Dove sta
+
+| | |
+|---|---|
+| `GeoEntities/Public/Models/Damage.h` | il danno del modello (lo switch con una maschera per livello, la robustezza, le parti che volano via, i punti del fumo e del fuoco, i minuti dell'incendio), di serie o dal descrittore (`damage`); lo stato (salute per parte, livello, da quando è distrutta); gli urti; il livello dalla salute; come si vede (`DamageLook`) |
+| `.../Models/Effects.h` | gli sbuffi (fumo, fuoco; poi scarico, polvere, scie): l'emettitore, la vita, la salita, il vento, la grandezza, l'opacità; i detriti: gravità, rimbalzi, attrito, rotazione |
+| `.../Models/Thermal.h` | in più: il fuoco sulle superfici (`FirePowerPerArea`) |
+| `GeoEntities/Public/GeoEntitySubsystem.h` | il danno di ogni entità (anche senza attore), dagli urti di M5 e dai comandi; a ogni frame lo switch, l'annerito, le parti che volano via, fumo e fuoco; i detriti; il motore spento e le articolazioni bloccate quando è distrutta; `geo.Entities.Damage` |
+| `GeoWorldEditor/Private/GeoTerrainMaterialFactory.cpp` | `M_GeoEffect`: gli sbuffi traslucidi con i bordi morbidi |
+| `Source/GeoTiles/TestData/blender_tank.geoworld.json` | in più: il danno del carro (la torretta vola via, fumo e fuoco dal retro) |
+| `Tools/StandaloneTests/geodamage_main.cpp` | 30 test: il danno di serie e dal descrittore, la salute e il livello, gli urti, si sale solo, il protocollo, fumo e fuoco e la durata dell'incendio, gli sbuffi, i detriti |
+
+### 17.2 Decisioni prese scrivendo
+
+**Il peggiore fra protocollo e noi.** DIS dice il livello nei bit di aspetto
+(e il fumo e le fiamme); noi lo deduciamo dagli urti. Si vede il peggiore dei
+due. Il nostro sale soltanto: un'entità non si ripara da sola
+(`geo.Entities.Damage <entità> reset` sì; il protocollo, se dice ancora un
+danno, vince).
+
+**La salute per parte.** Un urto di energia E su una parte le toglie E/T di
+salute (T, la robustezza: dal descrittore o 50 J per chilo di massa: un'auto
+di 1500 kg regge 75 kJ per parte), e alla radice la metà (l'urto passa allo
+scafo). Il livello viene dalla salute: la radice conta di più, una parte
+persa fa almeno "medio", la radice a zero (o la media sotto un quinto) è
+"distrutta". Due auto a 10 m/s (37,5 kJ): danno leggero. Un aereo nel
+terreno (15 MJ): distrutto.
+
+**Come si vede.** Prima lo **switch del danno** del modello, se c'è (molti
+OpenFlight hanno "damage" con la versione intatta e quella distrutta): una
+maschera per livello, dai nomi o dal descrittore. Poi il materiale che si
+**annerisce**: per l'entità danneggiata si fanno copie dei suoi materiali
+(gli altri con lo stesso modello restano puliti) con la tinta sempre più
+scura; le scatole prendono il colore della fazione più scuro. I falsi colori
+della termica, se accesi, hanno la precedenza.
+
+**Fumo e fuoco.** Dal livello medio il fumo (sottile), quando è distrutta il
+fuoco per qualche minuto (dieci, o quanto dice il descrittore) con il fumo
+fitto e nero, poi solo fumo. Escono da punti del modello (il descrittore, o
+l'alto del modello). Sono **sbuffi**: un emettitore li fa nascere a un ritmo,
+ognuno sale (il fumo è caldo), si allarga, segue sempre di più il vento e
+svanisce; in Unreal ogni sbuffo è una sfera del motore con `M_GeoEffect`
+(traslucido, i bordi che si sfumano con la Fresnel: sembra una nuvoletta).
+Pochi sbuffi grandi (24 per il fumo, 16 per il fuoco: se ne servirebbero di
+più, crescono) bastano per una colonna vista da centinaia di metri. Le
+posizioni sono nell'ECEF e si portano in Unreal a ogni frame: il rebase non
+le sposta. Il fuoco ha la luce propria, scalata con la luce della scena.
+
+**Le parti che volano via.** Quando è distrutta, le parti del descrittore
+(di serie: la torretta, se il modello la ha come parte) si nascondono e
+nascono **detriti**: la stessa mesh (con le figlie attaccate, come nel
+modello), la velocità dell'entità più un salto in su di 9–14 m/s e un po' di
+lato, una rotazione a caso. Cadono, rimbalzano sul terreno disegnato
+perdendo velocità (restituzione 0,3, attrito 0,5), si fermano, e dopo cinque
+minuti se ne vanno. Un attore rifatto (l'entità è uscita e rientrata nel
+raggio) non li rilancia. Non sono entità del registro: sono solo da vedere.
+
+**Il calore.** Mentre brucia, ogni zona termica riceve 20 kW per metro
+quadro (la parte del calore dell'incendio che finisce nella lamiera): lo
+scafo di un'auto sale a 340 gradi in dieci minuti, e un'ora dopo è ancora
+40 gradi sopra l'aria. Distrutta, il motore è spento (anche se il protocollo
+dice il contrario) e le articolazioni si bloccano dove sono.
+
+### 17.3 Cosa non è provato
+
+Il codice Unreal (non si compila qui): l'annerito, gli sbuffi, i detriti.
+Lo strato puro sì: 30 test più il fuoco nella termica. Il "modello
+alternativo" della tabella per il distrutto (un altro file) non c'è ancora:
+lo switch e l'annerito coprono i casi comuni.
+
+### 17.4 Il prossimo pezzo
+
+M7: le luci e la visibilità (luci di navigazione, punti luce dei modelli, la
+dimensione minima in pixel), l'assetto sul terreno e sulle onde, gli effetti
+del moto (scarico, polvere, scie): gli sbuffi di questo pezzo.
