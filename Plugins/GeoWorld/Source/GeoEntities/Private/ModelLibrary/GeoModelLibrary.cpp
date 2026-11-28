@@ -237,8 +237,14 @@ TSharedPtr<FGeoModelLibrary::FCooked, ESPMode::ThreadSafe> FGeoModelLibrary::Coo
 		}
 		if (!bRead) { Descriptor = Models::AutoDescriptor(Model); }
 	}
+	// La termica del descrittore; le parti delle zone (anche quelle di serie: motore, scarico, ruote...) si tengono.
+	Models::FThermalModel Thermal;
+	const bool bThermal = Models::ParseThermalSection(Descriptor.Raw["thermal"], Thermal);
+	for (const std::string& Warning : Thermal.Warnings) { Out->Warnings.Add(TEXT("descrittore, termica: ") + FromUtf8(Warning)); }
+	if (bThermal) { Out->Thermal = MakeShared<const Models::FThermalModel, ESPMode::ThreadSafe>(MoveTemp(Thermal)); }
 	Models::FRigOptions RigOptions = Options;
 	for (const std::string& Name : Descriptor.NamedParts()) { RigOptions.KeepNodes.push_back(Name); }
+	for (const std::string& Name : Models::ThermalKeepNodes(Model, Out->Thermal.Get())) { RigOptions.KeepNodes.push_back(Name); }
 	Models::FModelRig Rig = Models::BuildRig(Model, RigOptions);
 	for (const std::string& Warning : Rig.Warnings) { Out->Warnings.Add(FromUtf8(Warning)); }
 	// Agganciato prima di condividere il rig: i perni del descrittore si scrivono nelle parti.
@@ -361,6 +367,7 @@ void FGeoModelLibrary::Finish(FCooked& Cooked)
 	Model.Warnings = Cooked.Warnings;
 	Model.Descriptor = Cooked.Descriptor;
 	Model.DescriptorSource = Cooked.DescriptorSource;
+	Model.Thermal = Cooked.Thermal;
 	if (!Cooked.Error.IsEmpty() || !Cooked.Rig.IsValid())
 	{
 		Model.State = EGeoModelState::Failed;

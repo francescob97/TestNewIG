@@ -13,6 +13,19 @@
   "attach_points": [
     { "name": "mitragliatrice", "station": 1, "part": "torretta", "position": [0.2, 0.55, 2.3] }
   ],
+  "thermal": {
+    "zones": [
+      { "name": "scafo", "capacity": 2.5e7, "area": 60, "emissivity": 0.92, "absorptance": 0.8, "top": 0.35 },
+      { "name": "canna", "capacity": 1.0e6, "area": 5, "emissivity": 0.9, "absorptance": 0.8, "top": 0.4, "parts": ["canna"] },
+      { "name": "motore", "capacity": 1.2e6, "area": 6, "absorptance": 0.8, "top": 0.6, "power": 300000, "max_c": 95, "keywords": ["motore", "engine"] },
+      { "name": "scarico", "capacity": 4.0e4, "area": 1.2, "top": 0.3, "power": 40000, "keywords": ["scarico", "exhaust"] }
+    ],
+    "links": [
+      { "from": "motore", "to": "scafo", "conductance": 400 },
+      { "from": "scarico", "to": "scafo", "conductance": 20 },
+      { "from": "canna", "to": "scafo", "conductance": 30 }
+    ]
+  },
   "cables": [
     { "name": "antenna", "from": { "part": "torretta", "position": [-0.9, 0.6, 2.3] },
       "to": { "part": "root", "position": [-2.9, 0.9, 1.5] }, "sag": 0.15, "segments": 12, "radius": 0.012,

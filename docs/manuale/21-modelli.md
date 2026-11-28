@@ -6,7 +6,8 @@
 > accendono e si spengono (switch, LOD), le animazioni dei file, e farne
 > attori di Unreal senza fermare il frame; convertire i formati chiusi; e
 > far muovere le parti da fuori: la torretta di DIS, il rotore che gira, il
-> carrello che scende, un cavo, un missile sotto l'ala.
+> carrello che scende, un cavo, un missile sotto l'ala; e sapere quanto è
+> calda ogni parte, per i sensori IR.
 > Il capitolo di progetto è `docs/modelli-design.md`; come provarlo è in
 > `docs/modelli-verifica.md`.
 
@@ -700,12 +701,93 @@ le trasformazioni delle parti → i cavi → i carichi. I comandi:
 
 ---
 
-## 21.14 Che cosa manca
+## 21.14 La termica: quanto è calda ogni parte
+
+Una termocamera non vede i colori: vede quanto **irraggia** ogni superficie.
+Un corpo a temperatura T irraggia `ε σ T⁴` watt per metro quadro (la legge di
+**Stefan-Boltzmann**: σ = 5,67·10⁻⁸, ε l'**emissività**, quasi 1 per una
+vernice, poca per il metallo lucido). Quindi per disegnare un carro all'IR
+serve la temperatura di ogni sua parte.
+
+### Nodi concentrati
+
+Non si calcola la temperatura di ogni millimetro: un'entità ha poche
+**zone** (scafo, motore, scarico, ruote), ognuna con **una** temperatura. Per
+ognuna si scrive il bilancio dell'energia: quanto entra meno quanto esce fa
+cambiare la temperatura, tanto più piano quanto più la zona è pesante (la
+**capacità termica** C, in joule per grado):
+
+```
+C dT/dt = potenza del motore + sole assorbito
+        + irraggiamento (cielo e suolo che arrivano, meno quello che parte)
+        + convezione (l'aria che porta via, o porta, calore)
+        + conduzione dalle altre zone
+```
+
+### Il mondo
+
+- il **sole**: dipende dalla sua altezza (più aria da attraversare, meno
+  luce: la "massa d'aria") e dalle nuvole, che tolgono la luce diretta;
+- il **cielo** irraggia verso di noi come un corpo a una sua temperatura:
+  con il sereno molto più freddo dell'aria (−3 gradi con 15 d'aria), con il
+  coperto quasi all'aria. È per questo che di notte, con il sereno, un mezzo
+  spento diventa **più freddo dell'aria**: irraggia verso un cielo freddo più
+  di quanto riceve. Nelle termocamere è il "contrasto invertito";
+- la **convezione** cresce con l'aria che passa (il vento, il moto): porta
+  tutto verso la temperatura dell'aria. Su un aereo veloce l'aria che si
+  ferma sulla pelle si scalda (la **temperatura di recupero**: +38 gradi a
+  300 m/s);
+- il **motore** è una potenza (decine di kilowatt per un'auto); un
+  **termostato** lo tiene a 90 gradi (il radiatore porta via il resto);
+  certe zone hanno una temperatura **fissa** quando sono attive (il
+  pennacchio di un missile a 1500 gradi, una persona a 30).
+
+### Eulero implicito
+
+Per avanzare nel tempo, il modo semplice (**esplicito**) usa le temperature
+di adesso per calcolare quelle fra un secondo. Ma se una zona è leggera
+(lo scarico) e il passo è lungo, sbaglia di molto e può "esplodere". Il modo
+**implicito** scrive il bilancio con le temperature **di dopo**, e risolve
+un piccolo sistema (una riga per zona): è stabile con qualsiasi passo. Con un
+passo infinito dà la temperatura a cui la zona arriverebbe aspettando per
+sempre: lo **stato stazionario**. Un'entità appena apparsa parte da lì.
+
+Il T⁴ non è lineare: si approssima con la sua tangente attorno alla stima
+(`T⁴ ≈ 4T₀³ T − 3T₀⁴`) e si ripete un paio di volte: il metodo di **Newton**.
+
+### Le zone e le parti
+
+Le zone vengono dal descrittore (`"thermal"`: capacità, area, emissività,
+assorbimento del sole, potenza, termostato, quali parti) o, senza, sono
+quelle **di serie** del dominio (un'auto, un aereo, una nave, una persona),
+scalate con la grandezza del modello. Ogni parte del rig va nella zona che la
+nomina o la riconosce dal nome ("engine", "motore", "wheel"...), se no in
+quella della madre.
+
+### In Unreal
+
+La termica gira per tutte le entità (anche fuori vista: un motore si scalda
+anche se non lo guardiamo), un passo al secondo, con il meteo (l'aria alla
+quota dell'entità, il vento, le nuvole, la pioggia) e il cielo (il sole). I
+comandi:
+
+- `geo.Entities.Thermal [entità] [soak]`: il mondo, o le zone di un'entità
+  con le temperature; `soak` la porta a regime;
+- `geo.Entities.ThermalView 1 [min max]`: i **falsi colori**, dal nero (freddo)
+  al bianco (caldo) passando per viola, rosso, arancio, giallo;
+- `geo.Entities.ThermalSpeed 60`: un minuto al secondo;
+- `geo.Entities.Engine <entità> on|off|auto`.
+
+Per i sensori (dopo): `GetEntityThermal` dà temperatura ed emissività di
+ogni zona; il sensore le trasformerà in radianza nella sua banda (Planck),
+con l'atmosfera e il rumore.
+
+---
+
+## 21.15 Che cosa manca
 
 La scaletta è nella sezione 11 di `modelli-design.md`:
 
-- **M4**: la **termica**, per i sensori IR: zone a parametri concentrati,
-  sole, cielo, vento, motori;
 - **M5**: collisioni e interrogazioni (HAT/HOT, linea di vista);
 - **M6**: il danno;
 - **M7**: luci (i punti luce di OpenFlight e di glTF), assetto su terreno e
@@ -743,3 +825,8 @@ La scaletta è nella sezione 11 di `modelli-design.md`:
   limiti, un nodo qualsiasi si muove attorno al suo **perno**.
 - I cavi sono **catenarie**; i carichi seguono la loro stazione, e li stacca il
   protocollo.
+- La **termica**: poche zone a temperatura unica (nodi concentrati), il
+  bilancio di sole, cielo, aria, motore e conduzione, **Eulero implicito**
+  (stabile con ogni passo; il passo infinito è lo stato stazionario), il
+  termostato e le zone fisse. Di notte con il sereno un mezzo spento è più
+  freddo dell'aria. I **falsi colori** per vederla.

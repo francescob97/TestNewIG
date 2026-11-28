@@ -31,6 +31,7 @@
 #include "Models/ModelFiles.h"
 #include "Models/ModelRig.h"
 #include "Models/RigDrive.h"
+#include "Models/Thermal.h"
 
 #include <cstdint>
 #include <string>
@@ -55,6 +56,8 @@ struct FGeoLoadedModel
 	TSharedPtr<const GeoWorld::Models::FBoundDescriptor, ESPMode::ThreadSafe> Descriptor;
 	/** Da dove viene il descrittore: il file, o "automatico". */
 	FString DescriptorSource;
+	/** Le zone termiche del descrittore ("thermal"); vuoto: le entita' usano quelle di serie del loro dominio. */
+	TSharedPtr<const GeoWorld::Models::FThermalModel, ESPMode::ThreadSafe> Thermal;
 	/** Una mesh per parte del rig (vuota se la parte non ha geometria). */
 	TArray<TStrongObjectPtr<UStaticMesh>> PartMeshes;
 	/** Un materiale per materiale del rig. */
@@ -125,6 +128,7 @@ private:
 		TSharedPtr<const GeoWorld::Models::FModelRig, ESPMode::ThreadSafe> Rig;
 		TSharedPtr<const GeoWorld::Models::FBoundDescriptor, ESPMode::ThreadSafe> Descriptor;
 		FString DescriptorSource;
+		TSharedPtr<const GeoWorld::Models::FThermalModel, ESPMode::ThreadSafe> Thermal;
 		TArray<FCookedTexture> Textures;
 		TArray<FString> Warnings;
 		double Seconds = 0.0;

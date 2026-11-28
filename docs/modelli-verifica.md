@@ -1,9 +1,10 @@
-# Modelli (M1, M2, M3) — come provare i modelli dai file
+# Modelli (M1–M4) — come provare i modelli dai file
 
-> Le decisioni sono in `docs/modelli-design.md` (le sezioni 12, 13 e 14
-> dicono cosa c'è); il racconto per chi impara in `docs/manuale/21-modelli.md`.
+> Le decisioni sono in `docs/modelli-design.md` (le sezioni 12–15 dicono
+> cosa c'è); il racconto per chi impara in `docs/manuale/21-modelli.md`.
 > Le sezioni 0–9 sono il primo pezzo (OpenFlight, OBJ), la 10 il secondo (glTF,
-> animazioni, conversione), la 11 il terzo (le articolazioni). Prima
+> animazioni, conversione), la 11 il terzo (le articolazioni), la 12 il quarto
+> (la termica). Prima
 > serve la Fase 7 funzionante (`docs/fase7-verifica.md`): le entità devono
 > già muoversi come scatole.
 
@@ -583,3 +584,120 @@ sfocate, un lampeggiante) gira con i suoi tempi; nel descrittore
 - **Il descrittore non si legge**: un JSON rotto (la virgola dopo l'ultima
   voce è l'errore più comune) dà un avviso in `geo.Entities.Models` con riga
   e colonna, e si usa quello automatico.
+
+---
+
+## 12. Il quarto pezzo (M4): la termica
+
+### 12.0 Cosa è già provato qui, senza Unreal
+
+**C++** (`geothermal_tests`, 45 controlli):
+
+1. **il mondo**: il sole a 60 gradi con il sereno (919 W/m² diretti), a 5
+   gradi (240), di notte (niente), coperto (niente diretto, il 28% di
+   diffuso); il cielo sereno a −3 con 15 gradi d'aria (Swinbank), coperto 2
+   sotto l'aria; il suolo al sole più caldo dell'aria, di notte più freddo con
+   il sereno; la convezione continua a 5 m/s e crescente; la temperatura di
+   recupero (+38 a 300 m/s);
+2. **il passo implicito**: un passo lunghissimo arriva allo stato
+   stazionario; dallo stazionario un passo non si muove; un passo di un'ora
+   non sorpassa; 10 minuti a passi di 1 s o di 10 s danno meno di un grado di
+   differenza; nello stazionario esce la potenza che entra (il bilancio, al
+   centesimo di watt);
+3. **gli effetti**: la vernice scura al sole (57 gradi) più calda della chiara
+   (31), con 20 d'aria; di notte con il sereno un mezzo spento a 4 gradi con
+   10 d'aria (il **contrasto invertito**), con il coperto quasi all'aria; il
+   motore a 80 gradi in 7 minuti, fermo a 90 (il termostato), lo scarico a
+   290; spento, metà del calore in 26 minuti; il vento che porta lo scafo
+   verso l'aria; le ruote che si scaldano andando; il pennacchio a 1500 che
+   si raffredda a motore spento; la persona a 30 gradi; lo scafo della nave
+   vicino all'acqua; l'aereo a 250 m/s alla temperatura di recupero;
+4. **il descrittore**: la sezione `thermal` (numeri con l'esponente, `max_c`
+   e `fixed_c`, i default di `when`, le voci sbagliate come avvisi); le zone
+   delle parti (per nome, per parola, dalla madre); i nodi da tenere nel rig;
+   il cambio di modello che tiene le temperature per nome; le zone di serie
+   che scalano con la grandezza;
+5. **i falsi colori**: nero sotto, bianco sopra, più chiari salendo.
+
+E in `geoarticulation_tests`: la sezione `thermal` del descrittore d'esempio
+sul carro di Blender (la torretta nello scafo, la canna nella sua zona).
+
+Quello che **non** è provato: Unreal (il passo per entità, il meteo e il
+cielo come ingressi, i materiali dei falsi colori).
+
+### 12.1 Prima di Unreal: `geomodel_info`
+
+In fondo, **La termica**: le zone del descrittore con le loro parti, o "zone
+di serie del dominio" se il descrittore non ha la sezione. Una zona con
+"parti: (nessuna)" ha la sua temperatura ma non si vede nei falsi colori (il
+carro di Blender non ha un nodo "motore").
+
+### 12.2 Le temperature
+
+Con le entità in giro (`geoworld demo-entities`) e il cielo acceso:
+
+```
+geo.Entities.Thermal                     il mondo: sole, nuvole, quante entita'
+geo.Entities.Thermal AUTO-1              le zone dell'auto: scafo, motore (90, al termostato), scarico, ruote
+geo.Entities.Engine AUTO-1 off           spento a mano
+geo.Entities.ThermalSpeed 60             un minuto al secondo
+geo.Entities.Thermal AUTO-1              dopo una ventina di secondi il motore e' sotto i 60
+geo.Entities.Engine AUTO-1 on            e risale: a 90 in qualche secondo (minuti veri)
+geo.Entities.ThermalSpeed 1
+geo.Entities.Engine AUTO-1 auto          torna al protocollo
+```
+
+Da guardare:
+
+- la prima riga dice da dove vengono le zone (`di serie: veicolo terrestre,
+  4.5 m`, o `descrittore`) e se il motore è acceso;
+- la seconda il mondo dell'entità: l'aria (dalla temperatura del meteo e
+  dalla quota), il cielo, il suolo, il sole, le nuvole in ottavi;
+- di giorno lo scafo è sopra l'aria; di notte (`geo.Sky.Time 23`, sereno:
+  `geo.Weather.Clouds 0`) e con il motore spento va **sotto** l'aria in
+  qualche decina di minuti (`geo.Entities.ThermalSpeed 60` per non
+  aspettare);
+- con la pioggia (`geo.Weather.Rain`) le nuvole vanno a 8/8 e il cielo si
+  scalda.
+
+### 12.3 I falsi colori
+
+```
+geo.Entities.ThermalView 1               da -20 (nero) a 120 gradi (bianco)
+geo.Entities.ThermalView 1 0 60          un intervallo stretto: si vedono le differenze dello scafo
+geo.Entities.ThermalView 0               i materiali tornano
+```
+
+Atteso: le auto scure-viola con il motore giallo-arancio (la parte con il
+nodo "engine"/"motore", se il modello ce l'ha; con le scatole tutta l'entità
+è del colore della prima zona); il carro di Blender con il suo descrittore:
+scafo e torretta di un colore, la canna di un altro. Di notte i colori
+**brillano** (la luce propria), di giorno pure (è scalata con la luce della
+scena). Spegnendo, ogni parte torna com'era (le scatole con il colore della
+fazione).
+
+Se tutto è **grigio illuminato** invece che luminoso: manca `M_GeoEntity`
+(`geo.Imagery.CreateMaterial`); `geo.Entities.Thermal` lo dice.
+
+### 12.4 Le API più a rischio (se non compila)
+
+| Dove | Cosa | Se non c'è |
+|---|---|---|
+| `GeoEntitySubsystem.cpp` | `UGeoSkySubsystem::GetState().Bodies.SunTrue`, `GetSceneLux` | sono di GeoRender, pubblici |
+| `GeoEntitySubsystem.cpp` | `UGeoWeatherSubsystem::GetCloudSettings`, `GetPrecipitationSettings`, `GetPrecipitationField().TemperatureAt`, `SampleWind`, `GetReferenceWind` | idem |
+| `GeoEntitySubsystem.cpp` | `AActor::GetComponents<UStaticMeshComponent>(TArray&)`, `UMeshComponent::SetMaterial(Slot, nullptr)` | uso standard; `nullptr` toglie il materiale messo sopra |
+| `GeoEntitySubsystem.cpp` | `MakeShared<const T, ESPMode::ThreadSafe>` | come per il descrittore |
+
+### 12.5 Se qualcosa non torna
+
+- **Tutte le entità alla stessa temperatura dell'aria**: la termica non gira
+  (`geo.Entities.Thermal` dice 0 entità?) o il tempo è fermo
+  (`geo.Entities.ThermalSpeed 0`).
+- **Lo scafo di notte non va sotto l'aria**: il cielo è coperto (le nuvole, o
+  la pioggia), o c'è vento forte (porta tutto all'aria): è giusto così.
+- **Il motore non si vede caldo nei falsi colori**: il modello non ha un nodo
+  che una zona riconosce. Nel descrittore, `"parts": ["nome del nodo"]` nella
+  zona del motore (`geomodel_info` elenca le parti di ogni zona).
+- **Un'entità appena apparsa è già calda**: si suppone a regime (sezione 15.2
+  di `modelli-design.md`). `geo.Entities.Engine <entità> off` e il tempo
+  accelerato per vederla raffreddarsi.

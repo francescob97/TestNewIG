@@ -7,14 +7,18 @@
 #include "Geo/GeoUnits.h"
 #include "Georeference/GeoPlaces.h"
 #include "Georeference/GeoreferenceSubsystem.h"
+#include "Entities/EntityFrames.h"
 #include "Entities/SharedMemoryFormat.h"
 #include "ModelLibrary/GeoModelLibrary.h"
 #include "Models/Articulation.h"
 #include "Models/ModelDescriptor.h"
 #include "Models/ModelLoader.h"
 #include "Models/RigDrive.h"
+#include "Models/Thermal.h"
 #include "Sources/GeoSharedMemorySource.h"
+#include "Sky/GeoSkySubsystem.h"
 #include "Water/GeoWaterSubsystem.h"
+#include "Weather/GeoWeatherSubsystem.h"
 
 #include "CanvasItem.h"
 #include "Components/SceneComponent.h"
@@ -53,6 +57,10 @@ namespace
 	const TCHAR* EntityCubePath = TEXT("/Engine/BasicShapes/Cube.Cube");
 	const TCHAR* EntityMaterialPath = TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial");
 	const TCHAR* EntityCylinderPath = TEXT("/Engine/BasicShapes/Cylinder.Cylinder");
+	/** I falsi colori: il materiale dei modelli (con la luce propria); se manca, quello delle scatole. */
+	const TCHAR* EntityThermalMaterialPath = TEXT("/GeoWorld/Materials/M_GeoEntity.M_GeoEntity");
+	/** Ogni quanto si fa un passo della termica, s (la temperatura cambia in minuti, non in frame). */
+	constexpr double EntityThermalPeriodS = 1.0;
 
 	/** Ogni quanto si tolgono quelle che tacciono, e si sceglie chi ha un attore, s. */
 	constexpr double EntityExpirePeriodS = 0.5;
@@ -207,6 +215,10 @@ void UGeoEntitySubsystem::Deinitialize()
 	BaseMaterial.Reset();
 	for (TStrongObjectPtr<UMaterialInstanceDynamic>& Material : ForceMaterials) { Material.Reset(); }
 	AssetMeshes.Empty();
+	CylinderMesh.Reset();
+	ThermalMaterial.Reset();
+	ThermalTracks.Empty();
+	DefaultThermalModels.Empty();
 	Super::Deinitialize();
 }
 
@@ -242,6 +254,9 @@ void UGeoEntitySubsystem::StopAll()
 	DestroyAllVisuals();
 	Registry.Clear();
 	Distances.Empty();
+	ThermalTracks.Empty();
+	CommandedEngine.Empty();
+	CommandedStores.Empty();
 	bFollowing = false;
 }
 
@@ -353,6 +368,8 @@ void UGeoEntitySubsystem::Tick(float DeltaTime)
 		{
 			DestroyVisual(Key);
 			CommandedStores.Remove(Key);
+			CommandedEngine.Remove(Key);
+			ThermalTracks.Remove(Key);
 		}
 	}
 	if (Now >= NextSelection)
@@ -361,6 +378,7 @@ void UGeoEntitySubsystem::Tick(float DeltaTime)
 		SelectActors(Now);
 	}
 	UpdateActors(Now);
+	UpdateThermal(Now);
 	UpdateFollow(Now);
 	if (bShowDebugOverlay) { DrawDebug(Now); }
 
@@ -1325,7 +1343,7 @@ void UGeoEntitySubsystem::DriveVisual(FVisual& Visual, const FEntityRecord& Reco
 		In.ForwardSpeed = Pose.Velocity.Dot(Pose.Orientation.Rotate(Core::FEcef{ 1.0, 0.0, 0.0 }));
 		// r, la velocita' angolare attorno a Z del corpo (in giu'): positiva a destra, come vuole RigDrive.
 		In.YawRateDeg = Record.Track.HasState() ? Record.Track.Last().AngularVelocity.Z / Core::DegToRad : 0.0;
-		In.bEngineOn = Record.Appearance.bEngineOn;
+		In.bEngineOn = IsEngineOn(Record);
 		In.Protocol = &Record.Articulations;
 		GeoWorld::Models::DriveRig(Rig, Bound, In, Visual.Drive, Visual.RigState);
 		bChanged = true;
@@ -1884,4 +1902,410 @@ void UGeoEntitySubsystem::DescribeDescriptor(const GeoWorld::Models::FModelRig& 
 			: FString::Printf(TEXT("%s %u"), *ToFString(ArticulationSourceName(V.Source)), V.Id);
 		OutLines.Add(FString::Printf(TEXT("  a mano: %s %s = %.2f%s"), *Key, *ToFString(MotionName(V.Motion)), V.Value, V.bRate ? TEXT(" al secondo") : TEXT("")));
 	}
+}
+
+// ============================================================================
+//  La termica (docs/modelli-design.md, sezione 15)
+// ============================================================================
+
+bool UGeoEntitySubsystem::IsEngineOn(const FEntityRecord& Record) const
+{
+	if (const bool* Commanded = CommandedEngine.Find(Record.Key)) { return *Commanded; }
+	return Record.Appearance.bEngineOn;
+}
+
+bool UGeoEntitySubsystem::FindRecordKey(const FString& Who, FEntityKey& OutKey, FString& OutLabel) const
+{
+	const FString Wanted = Who.TrimStartAndEnd();
+	const bool bNumber = Wanted.IsNumeric();
+	const uint64 Number = bNumber ? FCString::Strtoui64(*Wanted, nullptr, 10) : 0;
+	bool bFound = false;
+	double BestDistance = 0.0;
+	Registry.ForEach([&](const FEntityRecord& Record)
+	{
+		const FString Label = Record.Label.empty() ? FString::Printf(TEXT("#%llu"), Record.Key.Native) : ToFString(Record.Label);
+		if (bNumber ? Record.Key.Native != Number : !Label.Equals(Wanted, ESearchCase::IgnoreCase)) { return; }
+		// Con lo stesso nome, la piu' vicina alla camera.
+		const double* Distance = Distances.Find(Record.Key);
+		const double D = Distance ? *Distance : 1.0e30;
+		if (!bFound || D < BestDistance) { bFound = true; BestDistance = D; OutKey = Record.Key; OutLabel = Label; }
+	});
+	return bFound;
+}
+
+TSharedPtr<const GeoWorld::Models::FThermalModel, ESPMode::ThreadSafe> UGeoEntitySubsystem::ThermalModelFor(const FEntityRecord& Record,
+	const FVisual* Visual, double ExtentM)
+{
+	if (Visual && Visual->FileModel.IsValid() && Visual->FileModel->Thermal.IsValid()) { return Visual->FileModel->Thermal; }
+	// Di serie: per tipo, dominio e grandezza (a 25 cm), uno per tutte le entita' uguali.
+	const uint64 Size = static_cast<uint64>(FMath::RoundToInt(FMath::Clamp(ExtentM, 0.0, 10000.0) * 4.0));
+	const uint64 CacheKey = (static_cast<uint64>(Record.Kind.Kind) << 40) | (static_cast<uint64>(Record.Kind.Domain) << 32) | Size;
+	if (const TSharedPtr<const GeoWorld::Models::FThermalModel, ESPMode::ThreadSafe>* Found = DefaultThermalModels.Find(CacheKey)) { return *Found; }
+	TSharedPtr<const GeoWorld::Models::FThermalModel, ESPMode::ThreadSafe> Made = MakeShared<const GeoWorld::Models::FThermalModel, ESPMode::ThreadSafe>(
+		GeoWorld::Models::DefaultThermalModel(Record.Kind.Kind, Record.Kind.Domain, ExtentM));
+	DefaultThermalModels.Add(CacheKey, Made);
+	return Made;
+}
+
+void UGeoEntitySubsystem::UpdateThermal(double Now)
+{
+	if (Now < NextThermal) { return; }
+	NextThermal = Now + EntityThermalPeriodS;
+	const double ZeroC = GeoWorld::Models::ThermalConstants::ZeroCelsiusK;
+	UWorld* World = GetWorld();
+	const UGeoWeatherSubsystem* Weather = World ? World->GetSubsystem<UGeoWeatherSubsystem>() : nullptr;
+	const UGeoSkySubsystem* Sky = World ? World->GetSubsystem<UGeoSkySubsystem>() : nullptr;
+
+	// Il sole e le nuvole sono gli stessi per tutte (il sole si sposta di un grado ogni 110 km). Senza cielo, un sole a 45 gradi.
+	double SunAltitudeDeg = 45.0;
+	if (Sky && Sky->IsEnabled() && Sky->GetState().bValid) { SunAltitudeDeg = Sky->GetState().Bodies.SunTrue.AltitudeDeg; }
+	double Cover = 0.0;
+	double SeaLevelC = 15.0;
+	if (Weather)
+	{
+		if (Weather->AreCloudsEnabled()) { Cover = Weather->GetCloudSettings().Cover; }
+		// Dove piove il cielo e' coperto: tanto quanto il suolo sotto la pioggia.
+		const GeoWorld::Weather::FPrecipitationSettings& Rain = Weather->GetPrecipitationSettings();
+		if (Rain.RateMmH > 0.0 && Rain.Coverage > 0.0) { Cover = FMath::Max(Cover, FMath::Min(1.0, Rain.Coverage)); }
+		SeaLevelC = Rain.SeaLevelTemperatureC;
+	}
+
+	Registry.ForEach([&](const FEntityRecord& Record)
+	{
+		const FDrawnPose Pose = Registry.PoseAt(Record, Now);
+		const Core::FGeodetic Where = Core::EcefToGeodetic(Pose.Position);
+		const double LatDeg = Where.LatRad / Core::DegToRad, LonDeg = Where.LonRad / Core::DegToRad;
+		// L'aria va con la quota sul MARE (si toglie il geoide), come la pioggia e la neve.
+		const double SeaLevelM = Where.HeightM - UndulationAt(Where);
+		GeoWorld::Models::FThermalEnvironment Env;
+		Env.AirK = (Weather ? Weather->GetPrecipitationField().TemperatureAt(SeaLevelM) : 15.0 - 6.5 * SeaLevelM / 1000.0) + ZeroC;
+		// Il mare: un paio di gradi sotto l'aria al livello del mare, mai sotto i 2 gradi.
+		Env.WaterK = FMath::Max(SeaLevelC - 2.0, 2.0) + ZeroC;
+		Env.SunAltitudeDeg = SunAltitudeDeg;
+		Env.CloudCover = Cover;
+
+		// Il vento: nel punto per chi ha un attore (costa il terreno sotto), quello di riferimento per le altre.
+		FVisual* Visual = Visuals.Find(Record.Key);
+		double WindNorth = 0.0, WindEast = 0.0, WindUp = 0.0;
+		if (Weather && Visual)
+		{
+			const GeoWorld::Weather::FWindSample Wind = Weather->SampleWind(LatDeg, LonDeg, Where.HeightM);
+			WindNorth = Wind.MeanNorth;
+			WindEast = Wind.MeanEast;
+			WindUp = Wind.MeanUp;
+		}
+		else if (Weather)
+		{
+			const GeoWorld::Weather::FWind Reference = Weather->GetReferenceWind();
+			Reference.Toward(WindNorth, WindEast);
+			WindNorth *= Reference.SpeedMs;
+			WindEast *= Reference.SpeedMs;
+		}
+		const Core::FEcef Ned = EcefToNed(Where.LatRad, Where.LonRad, Pose.Velocity);
+		GeoWorld::Models::FThermalInputs In;
+		In.GroundSpeed = FMath::Sqrt(Ned.X * Ned.X + Ned.Y * Ned.Y);
+		In.AirSpeed = FVector(Ned.X - WindNorth, Ned.Y - WindEast, -Ned.Z - WindUp).Size();
+		In.bEngineOn = IsEngineOn(Record);
+
+		FThermalTrack& Track = ThermalTracks.FindOrAdd(Record.Key);
+		if (Visual) { Track.ExtentM = Visual->ExtentM; }
+		else if (Track.ExtentM <= 0.0)
+		{
+			const FModelMatch Match = Models.Find(Record.Kind, Record.ModelId);
+			Track.ExtentM = Match.Rule ? Match.Rule->Model.Extent() : 0.0;
+		}
+		const TSharedPtr<const GeoWorld::Models::FThermalModel, ESPMode::ThreadSafe> Model = ThermalModelFor(Record, Visual, Track.ExtentM);
+		if (!Track.Model.IsValid())
+		{
+			// Appena vista: a regime con le condizioni di adesso (non sappiamo da quanto il motore va).
+			GeoWorld::Models::SoakThermal(*Model, Env, In, Track.State);
+		}
+		else if (Track.Model != Model)
+		{
+			// Un altro modello (e' arrivato il descrittore, o la grandezza vera): le zone con lo stesso nome tengono la temperatura.
+			GeoWorld::Models::FThermalState Remapped;
+			GeoWorld::Models::RemapThermal(*Track.Model, Track.State, *Model, Env, In, Remapped);
+			Track.State = MoveTemp(Remapped);
+		}
+		else
+		{
+			const double Dt = FMath::Clamp((Now - Track.LastTime) * ThermalSpeed, 0.0, 3600.0);
+			if (Dt > 0.0) { GeoWorld::Models::StepThermal(*Model, Env, In, Dt, Track.State); }
+		}
+		Track.Model = Model;
+		Track.Environment = Env;
+		Track.Inputs = In;
+		Track.LastTime = Now;
+	});
+
+	if (!bThermalView) { return; }
+	for (TPair<FEntityKey, FVisual>& Pair : Visuals)
+	{
+		if (const FThermalTrack* Track = ThermalTracks.Find(Pair.Key)) { ApplyThermalView(Pair.Value, *Track); }
+	}
+}
+
+void UGeoEntitySubsystem::ApplyThermalView(FVisual& Visual, const FThermalTrack& Track)
+{
+	AActor* Actor = Visual.Actor.Get();
+	if (!Actor || !Track.Model.IsValid()) { return; }
+	const GeoWorld::Models::FThermalModel& Model = *Track.Model;
+	const int32 ZoneCount = static_cast<int32>(Model.Zones.size());
+	if (ZoneCount == 0) { return; }
+	if (!ThermalMaterial.IsValid())
+	{
+		UMaterialInterface* Emissive = LoadObject<UMaterialInterface>(nullptr, EntityThermalMaterialPath, nullptr, LOAD_NoWarn | LOAD_Quiet);
+		bThermalEmissive = Emissive != nullptr;
+		ThermalMaterial.Reset(Emissive ? Emissive : LoadObject<UMaterialInterface>(nullptr, EntityMaterialPath, nullptr, LOAD_NoWarn | LOAD_Quiet));
+		if (!ThermalMaterial.IsValid()) { return; }
+	}
+	// Un materiale per zona, e la zona di ogni parte: di nuovo se il modello termico e' cambiato.
+	if (Visual.PartZonesModel != Track.Model.Get() || Visual.ThermalMaterials.Num() != ZoneCount)
+	{
+		Visual.ThermalMaterials.Reset();
+		for (int32 Zone = 0; Zone < ZoneCount; ++Zone) { Visual.ThermalMaterials.Add(UMaterialInstanceDynamic::Create(ThermalMaterial.Get(), Actor)); }
+		Visual.PartZones.Reset();
+		if (Visual.FileModel.IsValid() && Visual.FileModel->Rig.IsValid())
+		{
+			for (const int32_t Zone : GeoWorld::Models::PartZones(*Visual.FileModel->Rig, Model)) { Visual.PartZones.Add(Zone); }
+		}
+		Visual.PartZonesModel = Track.Model.Get();
+		Visual.bThermalShown = false;
+	}
+	// I colori di adesso. La luce propria va scalata con la luce della scena: di giorno 1 sarebbe nero.
+	double Brightness = 1.0;
+	const UWorld* World = GetWorld();
+	if (const UGeoSkySubsystem* Sky = World ? World->GetSubsystem<UGeoSkySubsystem>() : nullptr)
+	{
+		Brightness = FMath::Max(1.0, Sky->GetSceneLux() / GeoWorld::Models::ThermalConstants::Pi);
+	}
+	const double ZeroC = GeoWorld::Models::ThermalConstants::ZeroCelsiusK;
+	for (int32 Zone = 0; Zone < ZoneCount; ++Zone)
+	{
+		UMaterialInstanceDynamic* Material = Visual.ThermalMaterials[Zone].Get();
+		if (!Material || static_cast<size_t>(Zone) >= Track.State.TemperatureK.size()) { continue; }
+		double Rgb[3];
+		GeoWorld::Models::ThermalColour(Track.State.TemperatureK[static_cast<size_t>(Zone)], ThermalViewMinC + ZeroC, ThermalViewMaxC + ZeroC, Rgb);
+		// La tavolozza e' sRGB: FLinearColor(FColor) la porta in lineare.
+		const FLinearColor Colour(FColor(static_cast<uint8>(Rgb[0] * 255.0 + 0.5), static_cast<uint8>(Rgb[1] * 255.0 + 0.5), static_cast<uint8>(Rgb[2] * 255.0 + 0.5)));
+		if (bThermalEmissive)
+		{
+			Material->SetVectorParameterValue(TEXT("Tint"), FLinearColor::Black);
+			Material->SetVectorParameterValue(TEXT("Emissive"), Colour * static_cast<float>(Brightness));
+		}
+		else
+		{
+			Material->SetVectorParameterValue(TEXT("Color"), Colour);
+		}
+	}
+	if (Visual.bThermalShown) { return; }
+	// Le parti prendono il materiale della loro zona; le scatole e gli asset quello della prima.
+	if (Visual.Parts.Num() > 0)
+	{
+		for (int32 Index = 0; Index < Visual.Parts.Num(); ++Index)
+		{
+			UStaticMeshComponent* Mesh = Cast<UStaticMeshComponent>(Visual.Parts[Index].Get());
+			if (!Mesh) { continue; }
+			const int32 Zone = Visual.PartZones.IsValidIndex(Index) ? FMath::Clamp(Visual.PartZones[Index], 0, ZoneCount - 1) : 0;
+			for (int32 Slot = 0; Slot < Mesh->GetNumMaterials(); ++Slot) { Mesh->SetMaterial(Slot, Visual.ThermalMaterials[Zone].Get()); }
+		}
+	}
+	else
+	{
+		TArray<UStaticMeshComponent*> Meshes;
+		Actor->GetComponents<UStaticMeshComponent>(Meshes);
+		for (UStaticMeshComponent* Mesh : Meshes)
+		{
+			for (int32 Slot = 0; Slot < Mesh->GetNumMaterials(); ++Slot) { Mesh->SetMaterial(Slot, Visual.ThermalMaterials[0].Get()); }
+		}
+	}
+	Visual.bThermalShown = true;
+}
+
+void UGeoEntitySubsystem::RestoreThermalView(FVisual& Visual, const FEntityRecord* Record)
+{
+	if (!Visual.bThermalShown) { return; }
+	Visual.bThermalShown = false;
+	Visual.ThermalMaterials.Reset();
+	Visual.PartZonesModel = nullptr;
+	AActor* Actor = Visual.Actor.Get();
+	if (!Actor) { return; }
+	// Le mesh dei modelli hanno i loro materiali: basta togliere quello messo sopra. Le scatole riprendono il colore della fazione.
+	if (Visual.Parts.Num() > 0)
+	{
+		for (const TWeakObjectPtr<USceneComponent>& Part : Visual.Parts)
+		{
+			UStaticMeshComponent* Mesh = Cast<UStaticMeshComponent>(Part.Get());
+			if (!Mesh) { continue; }
+			for (int32 Slot = 0; Slot < Mesh->GetNumMaterials(); ++Slot) { Mesh->SetMaterial(Slot, nullptr); }
+		}
+		return;
+	}
+	UMaterialInterface* Box = Record ? MaterialFor(Record->Force, Visual.bFallback) : nullptr;
+	TArray<UStaticMeshComponent*> Meshes;
+	Actor->GetComponents<UStaticMeshComponent>(Meshes);
+	for (UStaticMeshComponent* Mesh : Meshes)
+	{
+		if (CubeMesh.IsValid() && Mesh->GetStaticMesh() == CubeMesh.Get())
+		{
+			if (Box) { Mesh->SetMaterial(0, Box); }
+			continue;
+		}
+		for (int32 Slot = 0; Slot < Mesh->GetNumMaterials(); ++Slot) { Mesh->SetMaterial(Slot, nullptr); }
+	}
+}
+
+void UGeoEntitySubsystem::SetThermalView(bool bInEnabled, double MinC, double MaxC)
+{
+	ThermalViewMinC = MinC;
+	ThermalViewMaxC = MaxC > MinC ? MaxC : MinC + 1.0;
+	bThermalView = bInEnabled;
+	if (bThermalView)
+	{
+		// I colori al prossimo frame, non fra un secondo.
+		NextThermal = 0.0;
+		return;
+	}
+	for (TPair<FEntityKey, FVisual>& Pair : Visuals) { RestoreThermalView(Pair.Value, Registry.Find(Pair.Key)); }
+}
+
+bool UGeoEntitySubsystem::DescribeEntityThermal(const FString& Who, TArray<FString>& OutLines) const
+{
+	using namespace GeoWorld::Models;
+	FEntityKey Key;
+	FString Label;
+	if (!FindRecordKey(Who, Key, Label))
+	{
+		OutLines.Add(FString::Printf(TEXT("'%s': nessuna entita' con questo nome"), *Who));
+		return false;
+	}
+	const FThermalTrack* Track = ThermalTracks.Find(Key);
+	if (!Track || !Track->Model.IsValid())
+	{
+		OutLines.Add(FString::Printf(TEXT("%s: la termica non l'ha ancora vista (fa un passo al secondo)"), *Label));
+		return false;
+	}
+	const FThermalModel& Model = *Track->Model;
+	const FThermalEnvironment& Env = Track->Environment;
+	const FThermalInputs& In = Track->Inputs;
+	const double ZeroC = ThermalConstants::ZeroCelsiusK;
+	OutLines.Add(FString::Printf(TEXT("%s: zone %s; motore %s%s, %.1f m/s rispetto all'aria, %.1f sul suolo"), *Label, *ToFString(Model.Origin),
+		In.bEngineOn ? TEXT("acceso") : TEXT("spento"), CommandedEngine.Contains(Key) ? TEXT(" (a mano)") : TEXT(""), In.AirSpeed, In.GroundSpeed));
+	const FSolarFlux Sun = SolarFlux(Env.SunAltitudeDeg, Env.CloudCover);
+	OutLines.Add(FString::Printf(TEXT("  aria %.1f C, cielo %.1f C, suolo %.1f C, acqua %.1f C; sole a %.0f gradi (%.0f W/m2 diretti), nuvole %d/8"),
+		Env.AirK - ZeroC, SkyTemperatureK(Env.AirK, Env.CloudCover) - ZeroC, GroundTemperatureK(Env.AirK, Sun, Env.CloudCover) - ZeroC,
+		Env.WaterK - ZeroC, Env.SunAltitudeDeg, Sun.DirectNormal, FMath::RoundToInt(Env.CloudCover * 8.0)));
+	// Le parti di ogni zona, se c'e' un attore con un modello da file.
+	const FVisual* Visual = Visuals.Find(Key);
+	std::vector<int32_t> Zones;
+	if (Visual && Visual->FileModel.IsValid() && Visual->FileModel->Rig.IsValid()) { Zones = PartZones(*Visual->FileModel->Rig, Model); }
+	for (size_t Index = 0; Index < Model.Zones.size(); ++Index)
+	{
+		const FThermalZone& Zone = Model.Zones[Index];
+		const double T = Index < Track->State.TemperatureK.size() ? Track->State.TemperatureK[Index] : Env.AirK;
+		const uint8 Constraint = Index < Track->State.Constraint.size() ? Track->State.Constraint[Index] : 0;
+		FString Parts;
+		int32 Listed = 0;
+		for (size_t Part = 0; Part < Zones.size(); ++Part)
+		{
+			if (Zones[Part] != static_cast<int32_t>(Index)) { continue; }
+			if (++Listed > 6) { Parts += TEXT(", ..."); break; }
+			Parts += (Parts.IsEmpty() ? TEXT("") : TEXT(", ")) + ToFString(Visual->FileModel->Rig->Parts[Part].Name);
+		}
+		OutLines.Add(FString::Printf(TEXT("  %-12s %7.1f C, emissivita' %.2f%s%s"), *ToFString(Zone.Name), T - ZeroC, Zone.Emissivity,
+			Constraint == 1 ? TEXT(" (fissa)") : Constraint == 2 ? TEXT(" (al termostato)") : TEXT(""),
+			Parts.IsEmpty() ? TEXT("") : *FString::Printf(TEXT(" - parti: %s"), *Parts)));
+	}
+	for (const std::string& Warning : Model.Warnings) { OutLines.Add(TEXT("  avviso: ") + ToFString(Warning)); }
+	return true;
+}
+
+TArray<FString> UGeoEntitySubsystem::DescribeThermalEnvironment() const
+{
+	TArray<FString> Lines;
+	Lines.Add(FString::Printf(TEXT("Termica: %d entita', un passo al secondo, tempo x%.0f; falsi colori %s (da %.0f a %.0f C)"), ThermalTracks.Num(),
+		ThermalSpeed, bThermalView ? TEXT("accesi") : TEXT("spenti"), ThermalViewMinC, ThermalViewMaxC));
+	for (const TPair<FEntityKey, FThermalTrack>& Pair : ThermalTracks)
+	{
+		// Il sole e le nuvole sono gli stessi per tutte: basta la prima.
+		const GeoWorld::Models::FThermalEnvironment& Env = Pair.Value.Environment;
+		const GeoWorld::Models::FSolarFlux Sun = GeoWorld::Models::SolarFlux(Env.SunAltitudeDeg, Env.CloudCover);
+		Lines.Add(FString::Printf(TEXT("  sole a %.0f gradi (%.0f W/m2 diretti, %.0f diffusi), nuvole %d/8, acqua %.1f C"), Env.SunAltitudeDeg,
+			Sun.DirectNormal, Sun.DiffuseHorizontal, FMath::RoundToInt(Env.CloudCover * 8.0), Env.WaterK - GeoWorld::Models::ThermalConstants::ZeroCelsiusK));
+		break;
+	}
+	if (bThermalView && ThermalMaterial.IsValid() && !bThermalEmissive)
+	{
+		Lines.Add(TEXT("  i falsi colori usano BasicShapeMaterial (illuminato): manca M_GeoEntity, geo.Imagery.CreateMaterial per la luce propria"));
+	}
+	return Lines;
+}
+
+bool UGeoEntitySubsystem::SoakEntityThermal(const FString& Who, FString& OutMessage)
+{
+	const FString Wanted = Who.TrimStartAndEnd();
+	if (Wanted.IsEmpty() || Wanted.Equals(TEXT("all"), ESearchCase::IgnoreCase) || Wanted.Equals(TEXT("tutte"), ESearchCase::IgnoreCase))
+	{
+		int32 Count = 0;
+		for (TPair<FEntityKey, FThermalTrack>& Pair : ThermalTracks)
+		{
+			if (!Pair.Value.Model.IsValid()) { continue; }
+			GeoWorld::Models::SoakThermal(*Pair.Value.Model, Pair.Value.Environment, Pair.Value.Inputs, Pair.Value.State);
+			++Count;
+		}
+		OutMessage = FString::Printf(TEXT("%d entita' allo stato stazionario di adesso"), Count);
+		NextThermal = 0.0;
+		return true;
+	}
+	FEntityKey Key;
+	FString Label;
+	FThermalTrack* Track = FindRecordKey(Wanted, Key, Label) ? ThermalTracks.Find(Key) : nullptr;
+	if (!Track || !Track->Model.IsValid())
+	{
+		OutMessage = FString::Printf(TEXT("'%s': nessuna entita' con la termica con questo nome"), *Who);
+		return false;
+	}
+	GeoWorld::Models::SoakThermal(*Track->Model, Track->Environment, Track->Inputs, Track->State);
+	OutMessage = FString::Printf(TEXT("%s: allo stato stazionario (motore %s)"), *Label, Track->Inputs.bEngineOn ? TEXT("acceso") : TEXT("spento"));
+	NextThermal = 0.0;
+	return true;
+}
+
+bool UGeoEntitySubsystem::SetEntityEngine(const FString& Who, int32 State, FString& OutMessage)
+{
+	FEntityKey Key;
+	FString Label;
+	if (!FindRecordKey(Who, Key, Label))
+	{
+		OutMessage = FString::Printf(TEXT("'%s': nessuna entita' con questo nome"), *Who);
+		return false;
+	}
+	if (State < 0)
+	{
+		CommandedEngine.Remove(Key);
+		OutMessage = FString::Printf(TEXT("%s: il motore torna come lo dice il protocollo"), *Label);
+	}
+	else
+	{
+		CommandedEngine.Add(Key, State != 0);
+		OutMessage = FString::Printf(TEXT("%s: motore %s (a mano: la termica, i rotori)"), *Label, State != 0 ? TEXT("acceso") : TEXT("spento"));
+	}
+	NextThermal = 0.0;
+	return true;
+}
+
+bool UGeoEntitySubsystem::GetEntityThermal(const FEntityKey& Key, TArray<FString>& OutZones, TArray<double>& OutTemperatureK, TArray<double>& OutEmissivity) const
+{
+	const FThermalTrack* Track = ThermalTracks.Find(Key);
+	if (!Track || !Track->Model.IsValid()) { return false; }
+	OutZones.Reset();
+	OutTemperatureK.Reset();
+	OutEmissivity.Reset();
+	for (size_t Index = 0; Index < Track->Model->Zones.size() && Index < Track->State.TemperatureK.size(); ++Index)
+	{
+		OutZones.Add(ToFString(Track->Model->Zones[Index].Name));
+		OutTemperatureK.Add(Track->State.TemperatureK[Index]);
+		OutEmissivity.Add(Track->Model->Zones[Index].Emissivity);
+	}
+	return true;
 }

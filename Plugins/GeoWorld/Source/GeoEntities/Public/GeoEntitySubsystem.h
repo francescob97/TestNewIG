@@ -45,6 +45,7 @@
 #include "Entities/EntityRegistry.h"
 #include "Models/ModelRig.h"
 #include "Models/RigDrive.h"
+#include "Models/Thermal.h"
 #include "Sources/GeoEntitySource.h"
 
 #include "GeoEntitySubsystem.generated.h"
@@ -164,6 +165,28 @@ public:
 	/** Vuota se i materiali dei modelli ci sono. */
 	FString GetModelMaterialProblem() const;
 
+	// --- La termica (docs/modelli-design.md, sezione 15) ---------------------
+
+	/** Le zone termiche di un'entita' (per nome o numero) con le loro temperature, per geo.Entities.Thermal. */
+	bool DescribeEntityThermal(const FString& Who, TArray<FString>& OutLines) const;
+	/** Il mondo che la termica usa adesso: sole, nuvole, aria al livello del mare, quante entita'. */
+	TArray<FString> DescribeThermalEnvironment() const;
+	/** Un'entita' (o tutte, con Who vuoto) allo stato stazionario di adesso: come se fosse cosi' da ore. */
+	bool SoakEntityThermal(const FString& Who, FString& OutMessage);
+	/** Il motore di un'entita' a mano, sopra il protocollo: 1 acceso, 0 spento, -1 torna al protocollo. */
+	bool SetEntityEngine(const FString& Who, int32 State, FString& OutMessage);
+	/** Il tempo della termica: 1 come l'orologio, 60 un minuto al secondo (per vedere un motore scaldarsi), 0 fermo. */
+	void SetThermalSpeed(double InSpeed) { ThermalSpeed = FMath::Clamp(InSpeed, 0.0, 3600.0); }
+	double GetThermalSpeed() const { return ThermalSpeed; }
+	/** I falsi colori: ogni parte del colore della temperatura della sua zona, da MinC (nero) a MaxC (bianco). */
+	void SetThermalView(bool bInEnabled, double MinC, double MaxC);
+	bool IsThermalViewEnabled() const { return bThermalView; }
+	/**
+	 * Le zone di un'entita' con temperatura (K) ed emissivita': per i sensori.
+	 * False se l'entita' non c'e' (o la termica non l'ha ancora vista).
+	 */
+	bool GetEntityThermal(const FEntityKey& Key, TArray<FString>& OutZones, TArray<double>& OutTemperatureK, TArray<double>& OutEmissivity) const;
+
 	// --- Seguire -----------------------------------------------------------
 
 	/** Segue un'entita' (il nome, o il numero) con la camera del Play. False se non la trova. */
@@ -231,6 +254,25 @@ private:
 			TArray<TWeakObjectPtr<USceneComponent>> Components;
 		};
 		TArray<FStoreVisual> Stores;
+		/** La zona termica di ogni parte, e per quale modello termico e' stata calcolata. */
+		TArray<int32> PartZones;
+		const void* PartZonesModel = nullptr;
+		/** I falsi colori: un materiale per zona, e se le parti li hanno adesso. */
+		TArray<TWeakObjectPtr<UMaterialInstanceDynamic>> ThermalMaterials;
+		bool bThermalShown = false;
+	};
+
+	/** La termica di un'entita' (anche senza attore: un motore si scalda anche fuori vista). */
+	struct FThermalTrack
+	{
+		TSharedPtr<const GeoWorld::Models::FThermalModel, ESPMode::ThreadSafe> Model;
+		GeoWorld::Models::FThermalState State;
+		/** Il mondo e l'entita' dell'ultimo passo (per i messaggi e per Soak). */
+		GeoWorld::Models::FThermalEnvironment Environment;
+		GeoWorld::Models::FThermalInputs Inputs;
+		/** La grandezza nota del modello (le zone di serie scalano con lei). */
+		double ExtentM = 0.0;
+		double LastTime = 0.0;
 	};
 
 	struct FCandidate
@@ -269,6 +311,17 @@ private:
 	/** I carichi: quelli che il record (o un comando) vuole, rispetto a quelli fatti. */
 	void SyncStores(AActor* Actor, FVisual& Visual, const GeoWorld::Entities::FEntityRecord& Record);
 	void UpdateStores(FVisual& Visual) const;
+	/** Un passo della termica di tutte le entita' (una volta al secondo), poi i falsi colori. */
+	void UpdateThermal(double Now);
+	/** Il modello termico di un'entita': quello del descrittore del suo modello, o quello di serie del dominio. */
+	TSharedPtr<const GeoWorld::Models::FThermalModel, ESPMode::ThreadSafe> ThermalModelFor(const GeoWorld::Entities::FEntityRecord& Record,
+		const FVisual* Visual, double ExtentM);
+	void ApplyThermalView(FVisual& Visual, const FThermalTrack& Track);
+	void RestoreThermalView(FVisual& Visual, const GeoWorld::Entities::FEntityRecord* Record);
+	/** Il motore acceso: il comando a mano se c'e', se no il protocollo (l'aspetto). */
+	bool IsEngineOn(const GeoWorld::Entities::FEntityRecord& Record) const;
+	/** Un'entita' del registro per nome (o numero), anche senza attore: la piu' vicina. */
+	bool FindRecordKey(const FString& Who, FEntityKey& OutKey, FString& OutLabel) const;
 	/**
 	 * Il descrittore di un modello (articolazioni, regole, curve, attacchi, cavi, avvisi), per
 	 * geo.Entities.Dof e geo.Entities.ModelInfo; con un'entita' (Visual) anche lo stato di adesso.
@@ -314,6 +367,19 @@ private:
 	/** La camera dell'ultima scelta degli attori: la visibilita' delle sequenze fra una scelta e l'altra. */
 	FVector LastCamera = FVector::ZeroVector;
 	bool bHaveLastCamera = false;
+
+	/** La termica: per entita', i modelli di serie condivisi (per dominio e grandezza), i motori a mano. */
+	TMap<FEntityKey, FThermalTrack> ThermalTracks;
+	TMap<uint64, TSharedPtr<const GeoWorld::Models::FThermalModel, ESPMode::ThreadSafe>> DefaultThermalModels;
+	TMap<FEntityKey, bool> CommandedEngine;
+	double NextThermal = 0.0;
+	double ThermalSpeed = 1.0;
+	bool bThermalView = false;
+	double ThermalViewMinC = -20.0;
+	double ThermalViewMaxC = 120.0;
+	/** Il materiale dei falsi colori: M_GeoEntity con la luce propria (o, se manca, BasicShapeMaterial). */
+	TStrongObjectPtr<UMaterialInterface> ThermalMaterial;
+	bool bThermalEmissive = false;
 
 	double TimeoutSeconds = 5.0;
 	double ActorRadiusM = 30000.0;

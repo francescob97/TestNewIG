@@ -23,6 +23,7 @@
 #include "Models/ModelLoader.h"
 #include "Models/ModelRig.h"
 #include "Models/RigDrive.h"
+#include "Models/Thermal.h"
 
 #include <array>
 #include <cmath>
@@ -546,10 +547,17 @@ static void TestExampleDescriptor(const char* GlbPath, const char* JsonPath)
 	Check(bLoaded, "il carro di Blender si legge", Error);
 	if (!bParsed || !bLoaded) { return; }
 
+	FThermalModel Thermal;
+	const bool bThermal = ParseThermalSection(Desc.Raw["thermal"], Thermal);
+	Check(bThermal && Thermal.Zones.size() == 4 && Thermal.Links.size() == 3 && Thermal.Warnings.empty(), "la sua sezione 'thermal' si legge: 4 zone, 3 collegamenti");
 	FRigOptions Options;
 	Options.KeepNodes = Desc.NamedParts();
+	for (const std::string& Name : ThermalKeepNodes(Model, &Thermal)) { Options.KeepNodes.push_back(Name); }
 	FModelRig Rig = BuildRig(Model, Options);
 	const FBoundDescriptor Bound = BindDescriptor(Desc, Rig);
+	const std::vector<int32_t> Zones = PartZones(Rig, Thermal);
+	Check(Zones.size() == Rig.Parts.size() && Zones[static_cast<size_t>(FindPartByName(Rig, "torretta"))] == Thermal.FindZone("scafo")
+		&& Zones[static_cast<size_t>(FindPartByName(Rig, "canna"))] == Thermal.FindZone("canna"), "la torretta e' nello scafo, la canna nella sua zona");
 	bool bAllParts = true;
 	for (const int32_t Part : Bound.ArticulationPart) { bAllParts = bAllParts && Part >= 0; }
 	Check(Bound.Warnings.empty() && bAllParts && Bound.AttachPart[0] >= 0, "si aggancia al rig: ogni voce trova la sua parte",

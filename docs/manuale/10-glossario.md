@@ -70,6 +70,8 @@ per fare prima. Fa scontrare le funzioni omonime nei namespace anonimi. (1)
 
 **Catenaria** — la curva di un filo appeso fra due punti: `z = a · cosh(x / a)`, con `a` = tensione orizzontale / peso al metro. Non è una parabola (lo è quasi, se il filo è teso). Dati gli estremi e la lunghezza, o la freccia, `a` si trova con qualche passo di Newton. I cavi dei modelli sono catenarie. (21)
 
+**Falsi colori** — un'immagine in cui il colore dice un numero (qui la temperatura), non il colore vero: la tavolozza "ferro" delle termocamere va dal nero (freddo) al bianco (caldo) per viola, rosso, arancio, giallo. `geo.Entities.ThermalView`. (21)
+
 **Catabatica** — l'aria fredda che la notte scivola giù per i pendii: pochi metri di spessore, un paio di m/s, si raccoglie nei fondovalle. (14)
 
 **CIGI** (*Common Image Generator Interface*) — il protocollo nato apposta per gli Image Generator: l'host comanda, l'IG obbedisce. Angoli rispetto al NED del punto, il modello per indice. Il prossimo pezzo della Fase 7. (20)
@@ -127,6 +129,10 @@ possano leggere pezzi via rete senza scaricarlo tutto. (7)
 
 **Draw call** — una richiesta di disegno dalla CPU alla scheda video. Ogni tile
 oggi ne costa una. (6)
+
+**Emissività** — quanto una superficie irraggia rispetto a un corpo nero alla stessa temperatura, 0..1: quasi 1 le vernici, la pelle, il terreno; poco il metallo lucido. Un sensore IR vede temperatura ed emissività insieme. (21)
+
+**Eulero implicito** — un modo di avanzare nel tempo che scrive il bilancio con i valori di DOPO il passo e risolve un piccolo sistema: stabile con qualsiasi passo, e con il passo infinito dà lo stato stazionario. La termica delle entità lo usa. (21)
 
 **Ear clipping** — un modo di triangolare un poligono: si taglia via un'"orecchia" (tre vertici consecutivi che fanno un triangolo tutto dentro) e si ricomincia. Con i buchi (i cortili) si collega prima ogni buco al contorno con un ponte. (17)
 
@@ -345,6 +351,8 @@ sua coordinata. (7)
 
 **Parte (di un edificio)** (`building:part`) — nello schema Simple 3D Buildings di OSM, un pezzo di un edificio con la sua altezza e il suo tetto (la navata, il campanile). Si disegnano le parti e non il contorno, che resta "solo contorno" per i monumenti. (17)
 
+**Nodi concentrati** — il modo di calcolare le temperature con poche zone a temperatura unica invece che punto per punto: ogni zona ha capacità, area, emissività e scambia calore con il sole, il cielo, l'aria e le altre zone. (21)
+
 **Parallasse (della luna)** — la luna vista dalla superficie della Terra sta più in basso che vista dal centro: fino a un grado all'orizzonte. (18)
 
 **Parametro articolato** — in DIS, un valore che muove una parte di un'entità: il tipo è la classe della parte (un multiplo di 32: 4096 la torretta, 4416 il cannone) più la metrica (11 azimut, 13 elevazione, 15 rotazione, 5/7/9 gli spostamenti; il numero pari dopo è la velocità). Il tipo "attached part" dice invece che cosa porta una stazione. (21)
@@ -474,7 +482,13 @@ toccare il subsystem. (2)
 
 **Stato termico** — un numero per ogni brezza (fra −1 e 1) che dice quanto la terra è più calda (positivo) o più fredda (negativo) di quello che ha attorno. Insegue la spinta del sole con il suo ritardo: per questo la brezza di mare arriva a metà mattina e cala dopo il tramonto. (14)
 
+**Temperatura del cielo** — la temperatura di un corpo nero che irraggerebbe verso terra quanto il cielo: con il sereno molto sotto l'aria (Swinbank: 0,0552 T^1,5, −3 gradi con 15 d'aria), con il coperto quasi all'aria. Per questo di notte con il sereno le cose diventano più fredde dell'aria. (21)
+
+**Temperatura di recupero** — la temperatura dell'aria che si ferma sulla superficie di un corpo veloce: T + 0,85 v²/(2 cp). +38 gradi a 300 m/s: la pelle di un aereo va lì. (21)
+
 **Stazione** — un punto di un modello dove si aggancia un carico (un missile sotto l'ala, un serbatoio): DIS dice che cosa c'è su ogni stazione, il descrittore dice dove sta (`attach_points`). (21)
+
+**Stato stazionario (termico)** — la temperatura a cui una zona arriverebbe aspettando per sempre con le condizioni di adesso. Un'entità appena apparsa parte da lì (`geo.Entities.Thermal ... soak`). (21)
 
 **Stop** — un raddoppio (o un dimezzamento) di luce. Fra il sole e la luna piena ci sono 18 stop; l'esposizione automatica ne recupera una decina. (18)
 
@@ -681,6 +695,7 @@ il primo comando da provare quando non si vede niente. (6)
 | `Public/Models/Json.h` | un lettore JSON piccolo, per glTF (puro) |
 | `Public/Models/ModelRig.h` | il rig: assi dell'attore, parti, DOF, parti animate, switch, LOD, animazioni (puro) |
 | `Public/Models/Articulation.h`, `ModelDescriptor.h`, `RigDrive.h` | le articolazioni: convenzioni, curve, sequenze, catenaria; il descrittore del modello; chi muove le parti a ogni frame (puri) |
+| `Public/Models/Thermal.h` | la termica: zone, sole, cielo, convezione, Eulero implicito, zone di serie, falsi colori (puro) |
 | `Private/ModelLibrary/GeoModelLibrary.cpp` | i modelli letti su un thread di lavoro, mesh, texture e materiali sul game thread |
 | `Public/Entities/SharedMemoryFormat.h` | il formato della memoria condivisa e il seqlock (puro) |
 | `Public/Sources/GeoEntitySource.h` | l'interfaccia di una sorgente, la coda MPSC |
@@ -692,7 +707,7 @@ il primo comando da provare quando non si vede niente. (6)
 
 | File | Contenuto |
 |---|---|
-| `Tools/StandaloneTests/*` | i quindici eseguibili di test senza Unreal |
+| `Tools/StandaloneTests/*` | i sedici eseguibili di test senza Unreal |
 | `Tools/StandaloneTests/make_blender_tank.py` | il carro della fixture `blender_tank.glb`, fatto con Blender |
 | `Tools/StandaloneTests/geomodel_info.cpp` | `geomodel_info`: cosa c'è dentro un modello (`.flt`, `.obj`, `.gltf`, `.glb`), senza Unreal |
 | `Tools/StandaloneTests/HlslShim.h` | quel tanto di HLSL che serve a compilare come C++ gli shader di nuvole, suolo, alberi, edifici e cielo |

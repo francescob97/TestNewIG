@@ -441,6 +441,94 @@ static FAutoConsoleCommandWithWorldAndArgs GeoEntitiesStoreCommand(
 		GeoEntitiesConsole::Report(Message, bOk ? FColor::Cyan : FColor::Red);
 	}));
 
+// --- geo.Entities.Thermal ---------------------------------------------------------
+static FAutoConsoleCommandWithWorldAndArgs GeoEntitiesThermalCommand(
+	TEXT("geo.Entities.Thermal"),
+	TEXT("geo.Entities.Thermal [entita'] [soak] - la termica: senza argomenti il mondo (sole, nuvole) e quante entita'; con un'entita' le sue zone (scafo, motore, scarico...) con le temperature; soak la porta a regime adesso (soak da solo: tutte)."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& RawArgs, UWorld* World)
+	{
+		UGeoEntitySubsystem* Entities = GeoEntitiesConsole::Get(World);
+		if (!Entities) { return; }
+		const TArray<FString> Args = GeoWorld::Console::QuotedArgs(RawArgs);
+		const bool bSoak = Args.Num() > 0 && Args.Last().Equals(TEXT("soak"), ESearchCase::IgnoreCase);
+		if (bSoak)
+		{
+			FString Message;
+			const bool bOk = Entities->SoakEntityThermal(Args.Num() > 1 ? Args[0] : FString(), Message);
+			GeoEntitiesConsole::Report(Message, bOk ? FColor::Cyan : FColor::Red);
+			return;
+		}
+		if (Args.Num() == 0)
+		{
+			for (const FString& Line : Entities->DescribeThermalEnvironment()) { GeoEntitiesConsole::Report(Line, FColor::White); }
+			return;
+		}
+		TArray<FString> Lines;
+		const bool bOk = Entities->DescribeEntityThermal(Args[0], Lines);
+		for (const FString& Line : Lines) { GeoEntitiesConsole::Report(Line, bOk ? FColor::White : FColor::Red); }
+	}));
+
+// --- geo.Entities.ThermalView -----------------------------------------------------
+static FAutoConsoleCommandWithWorldAndArgs GeoEntitiesThermalViewCommand(
+	TEXT("geo.Entities.ThermalView"),
+	TEXT("geo.Entities.ThermalView [0|1] [min max] - i falsi colori: ogni parte del colore della temperatura della sua zona, da min (nero) a max (bianco) gradi; default -20 e 120."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& RawArgs, UWorld* World)
+	{
+		UGeoEntitySubsystem* Entities = GeoEntitiesConsole::Get(World);
+		if (!Entities) { return; }
+		const TArray<FString> Args = GeoWorld::Console::QuotedArgs(RawArgs);
+		const bool bEnable = Args.Num() > 0 ? FCString::Atoi(*Args[0]) != 0 : !Entities->IsThermalViewEnabled();
+		const double MinC = Args.Num() > 1 ? FCString::Atod(*Args[1]) : -20.0;
+		const double MaxC = Args.Num() > 2 ? FCString::Atod(*Args[2]) : 120.0;
+		Entities->SetThermalView(bEnable, MinC, MaxC);
+		GeoEntitiesConsole::Report(bEnable ? FString::Printf(TEXT("Falsi colori: da %.0f (nero) a %.0f gradi (bianco)"), MinC, FMath::Max(MaxC, MinC + 1.0))
+			: FString(TEXT("Falsi colori: spenti")));
+	}));
+
+// --- geo.Entities.ThermalSpeed ----------------------------------------------------
+static FAutoConsoleCommandWithWorldAndArgs GeoEntitiesThermalSpeedCommand(
+	TEXT("geo.Entities.ThermalSpeed"),
+	TEXT("geo.Entities.ThermalSpeed <volte> - il tempo della termica: 1 come l'orologio, 60 un minuto al secondo (un motore si scalda in pochi secondi), 0 fermo."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& RawArgs, UWorld* World)
+	{
+		UGeoEntitySubsystem* Entities = GeoEntitiesConsole::Get(World);
+		if (!Entities) { return; }
+		const TArray<FString> Args = GeoWorld::Console::QuotedArgs(RawArgs);
+		if (Args.Num() < 1 || !Args[0].IsNumeric())
+		{
+			GeoEntitiesConsole::Report(FString::Printf(TEXT("Termica: tempo x%.0f. Uso: geo.Entities.ThermalSpeed <volte>"), Entities->GetThermalSpeed()));
+			return;
+		}
+		Entities->SetThermalSpeed(FCString::Atod(*Args[0]));
+		GeoEntitiesConsole::Report(FString::Printf(TEXT("Termica: tempo x%.0f"), Entities->GetThermalSpeed()));
+	}));
+
+// --- geo.Entities.Engine ----------------------------------------------------------
+static FAutoConsoleCommandWithWorldAndArgs GeoEntitiesEngineCommand(
+	TEXT("geo.Entities.Engine"),
+	TEXT("geo.Entities.Engine <entita'> <on|off|auto> - accende o spegne il motore di un'entita' a mano (la termica, i rotori), sopra il protocollo; auto torna al protocollo."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& RawArgs, UWorld* World)
+	{
+		UGeoEntitySubsystem* Entities = GeoEntitiesConsole::Get(World);
+		if (!Entities) { return; }
+		const TArray<FString> Args = GeoWorld::Console::QuotedArgs(RawArgs);
+		int32 State = -2;
+		if (Args.Num() >= 2)
+		{
+			if (Args[1].Equals(TEXT("on"), ESearchCase::IgnoreCase) || Args[1] == TEXT("1")) { State = 1; }
+			else if (Args[1].Equals(TEXT("off"), ESearchCase::IgnoreCase) || Args[1] == TEXT("0")) { State = 0; }
+			else if (Args[1].Equals(TEXT("auto"), ESearchCase::IgnoreCase)) { State = -1; }
+		}
+		if (State == -2)
+		{
+			GeoEntitiesConsole::Report(TEXT("Uso: geo.Entities.Engine <entita'> <on|off|auto>"), FColor::Red);
+			return;
+		}
+		FString Message;
+		const bool bOk = Entities->SetEntityEngine(Args[0], State, Message);
+		GeoEntitiesConsole::Report(Message, bOk ? FColor::Cyan : FColor::Red);
+	}));
+
 // ============================================================================
 //  Il modulo: la riga del riquadro della posizione
 // ============================================================================

@@ -343,7 +343,7 @@ dover avere. In ordine di quanto si faranno sentire:
 ## 11. La scaletta
 
 Ogni pezzo si verifica prima del successivo; l'ordine si può cambiare. M1,
-M2 e M3 sono fatti: le sezioni 12, 13 e 14 dicono cosa c'è.
+M2, M3 e M4 sono fatti: le sezioni 12, 13, 14 e 15 dicono cosa c'è.
 
 | | Pezzo | Si verifica con |
 |---|---|---|
@@ -757,3 +757,109 @@ con gli eventi (M6) e con CIGI.
 M4: la termica. Le zone del descrittore (`thermal`), il solutore implicito,
 il meteo, il cielo e il moto dell'entità; la temperatura per parte verso il
 materiale, e i falsi colori.
+
+---
+
+## 15. Il quarto pezzo (M4): la termica
+
+### 15.1 Dove sta
+
+| | |
+|---|---|
+| `GeoEntities/Public/Models/Thermal.h` | le zone (`FThermalZone`, `FThermalModel`), il mondo (`SolarFlux`, `SkyTemperatureK`, `GroundTemperatureK`, `ConvectionCoefficient`, `RecoveryTemperatureK`), il passo implicito (`StepThermal`), lo stato stazionario (`SoakThermal`), il cambio di modello (`RemapThermal`), le zone di serie (`DefaultThermalModel`), la sezione `thermal` del descrittore (`ParseThermalSection`), le parti da tenere e la zona di ogni parte (`ThermalKeepNodes`, `PartZones`), i falsi colori (`ThermalColour`) |
+| `GeoEntities/Private/ModelLibrary/GeoModelLibrary.cpp` | la sezione `thermal` si legge con il descrittore; il rig tiene le parti delle zone (anche quelle di serie: motore, scarico, ruote, ugello, fumaiolo) |
+| `GeoEntities/Public/GeoEntitySubsystem.h` | la termica di ogni entità del registro (anche senza attore), un passo al secondo; il meteo e il cielo come ingressi; i falsi colori; `geo.Entities.Thermal`, `geo.Entities.ThermalView`, `geo.Entities.ThermalSpeed`, `geo.Entities.Engine`; `GetEntityThermal` per i sensori |
+| `Source/GeoTiles/TestData/blender_tank.geoworld.json` | in più: le zone del carro (scafo, canna, motore, scarico) |
+| `Tools/StandaloneTests/geothermal_main.cpp` | 45 test: le formule del mondo, il passo implicito (stazionario, stabilità, convergenza, bilancio), gli effetti (vernice scura e chiara, notte serena, motore e termostato, vento, ruote, pennacchio, persona, nave, aereo veloce), il descrittore, le zone delle parti, i falsi colori |
+
+### 15.2 Decisioni prese scrivendo
+
+**Nodi concentrati, poche zone.** Un sensore IR non risolve i millimetri: per
+un carro a un chilometro bastano lo scafo, il motore, lo scarico, le ruote, la
+canna. Ogni zona ha una temperatura sola e l'equazione della sezione 9; le
+zone si scambiano calore per conduzione (`links`, in W/K). Gli elementi
+finiti sarebbero un altro mestiere, e per un IG non cambiano l'immagine.
+
+**Eulero implicito, e il passo infinito.** L'equazione è rigida (lo scarico
+leggero e lo scafo pesante hanno costanti di tempo da secondi a ore): un
+metodo esplicito vorrebbe il passo della zona più veloce. Quello implicito è
+stabile con qualsiasi passo: si fa un passo al secondo (anche 3600 con il
+tempo accelerato) e un passo **infinito** dà direttamente lo stato
+stazionario. Il termine T⁴ si linearizza attorno alla stima e si itera
+(Newton: due o tre giri, venti per lo stazionario). Il sistema (una riga per
+zona) si risolve con Gauss: poche zone, denso va benissimo.
+
+**Due vincoli.** Una zona **fissa** (`fixed_c`) quando è attiva sta a quella
+temperatura: il pennacchio di un missile, l'ugello di un getto, una persona.
+Un **termostato** (`max_c`): il motore non supera i 90 gradi perché il
+radiatore porta via il resto; se la soluzione lo supera, la zona si fissa al
+massimo e si risolve di nuovo (poche volte: una per zona al più).
+
+**Il mondo, con formule note.** Il sole: la massa d'aria di Kasten e Young e
+l'attenuazione di Meinel; le nuvole tolgono il diretto in proporzione alla
+copertura e lasciano un diffuso che, coperto, è il 28% del sereno. Il cielo:
+la temperatura di Swinbank (sereno: a 15 gradi d'aria il cielo "è" a −3; è la
+temperatura di tutto lo spettro: quella nella finestra 8–12 µm, più fredda, è
+dei sensori). La convezione: McAdams (5,7 + 3,8 v) fino a 5 m/s, poi come
+v^0,8. L'aria che si ferma sulla superficie di un aereo veloce si scalda:
+la **temperatura di recupero**, T + 0,85 v²/(2 cp), +38 gradi a 300 m/s. Il
+suolo che le facce di lato vedono: l'aria più 12 gradi a 1000 W/m², meno 3
+di notte con il sereno (il fondo vero è dei sensori).
+
+**Le zone di serie.** Senza descrittore, per tipo e dominio di DIS: un
+veicolo terrestre (scafo, motore con il termostato a 90, scarico, ruote che si
+scaldano andando), un aereo (fusoliera, motore a 300 al più, ugello a 500),
+una nave (scafo nell'acqua per un terzo, fumaiolo), un sottomarino, una
+munizione (corpo, pennacchio a 1500), una persona (30 gradi). I numeri sono
+per una grandezza di riferimento e scalano con quella del modello (aree con
+il quadrato, capacità con il cubo): ordini di grandezza, non un carro vero.
+Per un modello che conta, il descrittore.
+
+**Le zone e le parti.** Una zona nomina le sue parti (`parts`) o le riconosce
+dal nome (`keywords`); le parti che nessuna zona prende vanno con la madre (il
+ventilatore dentro il motore), la radice nella prima zona. Perché una parte
+abbia la sua temperatura deve esistere nel rig: la libreria tiene i nodi che
+le zone nominano o riconoscono, anche quelli delle zone di serie ("engine",
+"motore", "exhaust", "wheel", "nozzle"...), come fa con quelli delle
+articolazioni.
+
+**Anche senza attore.** La termica gira per **tutte** le entità del registro
+(un motore si scalda anche fuori vista: quando l'auto entra nel raggio deve
+già essere calda), una volta al secondo. Un'entità appena vista parte **a
+regime** con le condizioni di adesso (non sappiamo da quanto il motore va);
+quando arriva il suo modello (e il descrittore, o la grandezza vera) le zone
+con lo stesso nome tengono la temperatura. Il vento nel punto costa il
+terreno sotto: lo si chiede per chi ha un attore, le altre usano quello di
+riferimento.
+
+**Il tempo.** La termica va con l'orologio (`geo.Entities.ThermalSpeed` la
+accelera: a 60 un motore si scalda in pochi secondi) e non con l'ora del cielo,
+che si può spostare a salti: un salto di sei ore non deve cuocere un motore.
+`geo.Entities.Thermal soak` porta tutto a regime con il cielo di adesso.
+
+**L'uscita.** Per zona: temperatura ed emissività (`GetEntityThermal`), per i
+sensori di dopo (Planck nella banda, l'atmosfera, il guadagno). Per vederla
+subito, i **falsi colori**: ogni parte prende un materiale del colore della
+temperatura della sua zona (la tavolozza "ferro" delle termocamere: nero,
+viola, rosso, arancio, giallo, bianco). Il materiale è `M_GeoEntity` con la
+luce propria (scalata con la luce della scena: di giorno 1 sarebbe nero) e la
+tinta nera; se manca, quello delle scatole. Spegnendo, le parti tornano ai
+loro materiali.
+
+### 15.3 Cosa non è provato
+
+Il codice Unreal (non si compila qui): il passo per entità, gli ingressi del
+meteo e del cielo, i falsi colori. Lo strato puro sì: 45 test, con i valori
+che si conoscono (sole a 60 gradi 919 W/m², cielo sereno a −3, la vernice
+scura al sole 57 gradi con 20 d'aria, un mezzo spento di notte 6 gradi sotto
+l'aria, il motore a 80 gradi in 7 minuti e a metà del suo calore in 26, lo
+scarico a 290 gradi) e prove di mutazione (cambiando la linearizzazione di
+T⁴ o il sole sulle facce di lato i test se ne accorgono). I codici IR delle
+facce di OpenFlight (materiale per faccia) non diventano ancora zone: una
+zona per parte basta per ora; i codici restano nel modello.
+
+### 15.4 Il prossimo pezzo
+
+M5: le collisioni e le interrogazioni. Le forme per parte (dal descrittore,
+o le scatole delle parti), il test fra entità, il terreno, gli eventi; la
+quota sotto un punto (HAT/HOT) e la linea di vista, che servono a CIGI.

@@ -24,6 +24,7 @@
 #include "Models/ModelLoader.h"
 #include "Models/ModelRig.h"
 #include "Models/RigDrive.h"
+#include "Models/Thermal.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -131,6 +132,29 @@ static void PrintDescriptor(const FModelRig& Rig, const FBoundDescriptor& Bound,
 	for (const std::string& Warning : Bound.Warnings) { std::printf("  AVVISO: %s\n", Warning.c_str()); }
 }
 
+static void PrintThermal(const FModelRig& Rig, const FThermalModel* Thermal)
+{
+	if (!Thermal)
+	{
+		std::printf("\nLa termica: nessuna sezione 'thermal' nel descrittore: zone di serie del dominio dell'entita' (geo.Entities.Thermal)\n");
+		return;
+	}
+	std::printf("\nLa termica (dal descrittore):\n");
+	const std::vector<int32_t> Zones = PartZones(Rig, *Thermal);
+	for (size_t Z = 0; Z < Thermal->Zones.size(); ++Z)
+	{
+		const FThermalZone& Zone = Thermal->Zones[Z];
+		std::printf("  zona '%s': %.3g J/K, %.2f m2, emissivita' %.2f, assorbimento %.2f", Zone.Name.c_str(), Zone.Capacity, Zone.Area, Zone.Emissivity, Zone.Absorptance);
+		if (Zone.Power > 0.0) { std::printf(", %.0f W", Zone.Power); }
+		if (Zone.MaxK > 0.0) { std::printf(", al piu' %.0f C", Zone.MaxK - ThermalConstants::ZeroCelsiusK); }
+		if (Zone.FixedK > 0.0) { std::printf(", fissa a %.0f C", Zone.FixedK - ThermalConstants::ZeroCelsiusK); }
+		std::string Parts;
+		for (size_t P = 0; P < Zones.size(); ++P) { if (Zones[P] == static_cast<int32_t>(Z)) { Parts += (Parts.empty() ? "" : ", ") + Rig.Parts[P].Name; } }
+		std::printf("; parti: %s\n", Parts.empty() ? "(nessuna)" : Parts.c_str());
+	}
+	for (const std::string& Warning : Thermal->Warnings) { std::printf("  AVVISO: %s\n", Warning.c_str()); }
+}
+
 int main(int ArgCount, char** Arguments)
 {
 	if (ArgCount < 2)
@@ -218,8 +242,11 @@ int main(int ArgCount, char** Arguments)
 		}
 		if (!bRead) { Descriptor = AutoDescriptor(Model); }
 	}
+	FThermalModel Thermal;
+	const bool bThermal = ParseThermalSection(Descriptor.Raw["thermal"], Thermal);
 	FRigOptions RigOptions;
 	RigOptions.KeepNodes = Descriptor.NamedParts();
+	for (const std::string& Name : ThermalKeepNodes(Model, bThermal ? &Thermal : nullptr)) { RigOptions.KeepNodes.push_back(Name); }
 	FModelRig Rig = BuildRig(Model, RigOptions);
 	const FBoundDescriptor Bound = BindDescriptor(Descriptor, Rig);
 	std::printf("\nIl rig (assi dell'attore: X avanti, Y destra, Z alto; metri):\n");
@@ -287,5 +314,6 @@ int main(int ArgCount, char** Arguments)
 		}
 	}
 	PrintDescriptor(Rig, Bound, DescriptorSource);
+	PrintThermal(Rig, bThermal ? &Thermal : nullptr);
 	return 0;
 }

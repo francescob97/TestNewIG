@@ -239,3 +239,13 @@ endif()
 add_test(NAME geoarticulation COMMAND geoarticulation_tests
 	${CMAKE_CURRENT_SOURCE_DIR}/../../Source/GeoTiles/TestData/blender_tank.glb
 	${CMAKE_CURRENT_SOURCE_DIR}/../../Source/GeoTiles/TestData/blender_tank.geoworld.json)
+
+# --- Modelli, M4: la termica (zone, solutore implicito, sole, cielo, vento, motore) ---
+add_executable(geothermal_tests geothermal_main.cpp)
+target_include_directories(geothermal_tests PRIVATE ${GEOENTITIES_DIR}/Public ${GEOCORE_DIR}/Public)
+if (MSVC)
+	target_compile_options(geothermal_tests PRIVATE /W4)
+else()
+	target_compile_options(geothermal_tests PRIVATE -Wall -Wextra -Werror=shadow -O2)
+endif()
+add_test(NAME geothermal COMMAND geothermal_tests)
