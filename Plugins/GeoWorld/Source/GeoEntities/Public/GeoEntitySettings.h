@@ -89,6 +89,26 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "DIS")
 	FString DisMarking = TEXT("GEOWORLD");
 
+	/** All'avvio del Play si entra nella federazione HLA (come geo.Hla.Join; serve GeoWorld compilato con un RTI). */
+	UPROPERTY(Config, EditAnywhere, Category = "HLA")
+	bool bHlaJoinOnStart = false;
+
+	/** Il nome della federazione. */
+	UPROPERTY(Config, EditAnywhere, Category = "HLA")
+	FString HlaFederation = TEXT("GeoWorld");
+
+	/** I moduli del FOM (i file .xml dell'RPR-FOM 2.0), separati da ';'. Vuoto: quelli della federazione che c'e' gia'. */
+	UPROPERTY(Config, EditAnywhere, Category = "HLA")
+	FString HlaFomModules;
+
+	/** La connessione all'RTI (il "local settings designator": crcAddress=host:8989 per Pitch, rti://host per OpenRTI). Vuota: quella di serie. */
+	UPROPERTY(Config, EditAnywhere, Category = "HLA")
+	FString HlaConnect;
+
+	/** Il nome del nostro federato. */
+	UPROPERTY(Config, EditAnywhere, Category = "HLA")
+	FString HlaFederateName = TEXT("GeoWorld-IG");
+
 	/**
 	 * La cartella dei modelli (fuori dal progetto va benissimo): i file delle
 	 * regole della tabella (F16/f16.flt) partono da qui, e le texture che un

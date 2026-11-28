@@ -4,7 +4,7 @@
 > Non modificarlo a mano: i controlli statici (`CheckSourceDiscipline.sh`, regola 7)
 > dicono quando e' indietro. In Unreal lo stesso elenco lo da' `geo.Help`.
 
-**203 comandi** in 16 gruppi.
+**207 comandi** in 17 gruppi.
 
 ## Come si usano
 
@@ -58,6 +58,7 @@
 - [Cigi](#cigi) — `geo.Cigi.*`, 8 comandi
 - [Dis](#dis) — `geo.Dis.*`, 7 comandi
 - [Entities](#entities) — `geo.Entities.*`, 32 comandi
+- [Hla](#hla) — `geo.Hla.*`, 4 comandi
 - [Lights](#lights) — `geo.Lights.*`, 11 comandi
 
 ## Generale
@@ -351,6 +352,15 @@ Solo in Play: velocita' proporzionale alla quota.
 | `geo.Entities.ThermalSpeed <volte>` | il tempo della termica: 1 come l'orologio, 60 un minuto al secondo (un motore si scalda in pochi secondi), 0 fermo. |
 | `geo.Entities.Engine <entita'> <on\|off\|auto>` | accende o spegne il motore di un'entita' a mano (la termica, i rotori), sopra il protocollo; auto torna al protocollo. |
 
+## Hla
+
+| Comando | Cosa fa |
+|---|---|
+| `geo.Hla.Join [federazione] [moduli del FOM, separati da ;] [connessione all'RTI]` | entra in una federazione HLA con l'RPR-FOM 2.0 (la crea se non c'e'). Serve un RTI: GeoWorld compilato con GEOWORLD_HLA_RTI. Senza: un gateway DIS-HLA e geo.Dis.Listen. |
+| `geo.Hla.Leave` | Esce dalla federazione HLA: toglie la nostra entita', si dimette, toglie le entita' degli altri federati. |
+| `geo.Hla.Status` | HLA: se c'e' l'RTI, la federazione, gli oggetti e gli attributi ricevuti, gli eventi, la pubblicazione. |
+| `geo.Hla.Publish [0\|1]` | la camera del Play come un'entita' dell'RPR-FOM (l'id, il tipo e il nome di geo.Dis.Publish), con le soglie di DIS. |
+
 ## Lights
 
 | Comando | Cosa fa |
@@ -387,6 +397,7 @@ Non sono di GeoWorld, ma la documentazione li usa spesso.
 |---|---|
 | `Plugins/GeoWorld/Source/GeoCore/Private/GeoCoreModule.cpp` | 10 |
 | `Plugins/GeoWorld/Source/GeoEntities/Private/GeoEntitiesModule.cpp` | 47 |
+| `Plugins/GeoWorld/Source/GeoHla/Private/GeoHlaModule.cpp` | 4 |
 | `Plugins/GeoWorld/Source/GeoRender/Private/GeoRenderModule.cpp` | 134 |
 | `Plugins/GeoWorld/Source/GeoTiles/Private/GeoTilesModule.cpp` | 10 |
 | `Plugins/GeoWorld/Source/GeoWorldEditor/Private/GeoTerrainMaterialFactory.cpp` | 1 |

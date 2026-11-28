@@ -191,7 +191,7 @@ stampa le entità degli altri: la nostra camera.
 - le PDU di gestione (start, stop, crea, togli), la radio, i radar, l'IFF;
 - un vero effetto di esplosione (oggi un segno e il delegato), la gerarchia
   delle parti, la tabella delle munizioni;
-- **HLA**, il prossimo: l'RPR-FOM è DIS sopra un RTI;
+- **HLA**: il capitolo 24 (l'RPR-FOM è DIS sopra un RTI);
 - la prova con una rete DIS **vera**.
 
 ---

@@ -12,6 +12,8 @@ Termini in ordine alfabetico. Tra parentesi, il capitolo dove sono spiegati.
 
 **Acqua risolta** — un'acqua larga almeno 4 post al livello della tile: si scava, con la sponda a V, e la superficie è piana. (13)
 
+**Allineamento (HLA)** — nella codifica di HLA ogni campo comincia a un multiplo del suo confine (1, 2, 4, 8 byte), con zeri in mezzo: in Spatial 7 byte dopo l'algoritmo, 3 dopo IsFrozen. (24)
+
 **Albedo** — in un materiale di dominio Volume, quanta della luce che una nuvola intercetta viene diffusa invece che assorbita. Le nuvole sono quasi bianche: 0,9. (15)
 
 **Alfa premoltiplicato** — un'immagine trasparente il cui colore è già moltiplicato per la
@@ -184,6 +186,10 @@ del LOD. Soglia di default: 8 pixel (era 4: vedi `docs/prova-torino-2.md`). (5)
 
 **ExponentialHeightFog** — l'attore della nebbia di Unreal: una densità che cala con la quota. La precipitazione ne alza la densità (`56,4 / visibilità in m`) e la rimette com'era; nell'editor quella del livello non si tocca, perché si salverebbe. (15)
 
+**Federato, federazione** — in HLA un simulatore (federato) e l'insieme di quelli che lavorano insieme (federazione), uniti da un RTI. GeoWorld entra come federato con `geo.Hla.Join`. (24)
+
+**FOM** (*Federation Object Model*) — il file XML che dice che cosa esiste in una federazione HLA: oggetti con attributi, interazioni con parametri, la codifica dei dati. (24)
+
 **Fotografia (della memoria condivisa)** — lo stato di tutte le entità vive in un istante: chi non c'è più nella fotografia se n'è andato. Il contrario di un flusso di messaggi. (20)
 
 **FBX** — il formato dei modelli di Autodesk: chiuso, con un SDK che non si può ridistribuire in un plugin. Non si legge a runtime: si converte verso glTF o OBJ, o si importa nell'editor come asset. (21)
@@ -247,7 +253,7 @@ nascondere le crepe fra livelli diversi. (6)
 
 **Griglia fissa (degli alberi)** — un punto ogni 8 x 8 m numerato dall'equatore e da Greenwich, ognuno con il suo hash: lo stesso albero sta sempre nello stesso punto, da qualunque cella lo si guardi. (16)
 
-**HLA** (*High Level Architecture*, IEEE 1516) — come DIS ma mediato da una libreria, l'RTI, quasi sempre commerciale. Starà in un modulo opzionale, l'ultimo. (20)
+**HLA** (*High Level Architecture*, IEEE 1516) — come DIS ma mediato da una libreria, l'RTI, quasi sempre commerciale. Starà in un modulo opzionale, l'ultimo. `geo.Hla.Join` (serve GeoWorld compilato con un RTI). (20, 24)
 
 **Hermite (curva cubica di)** — una curva che passa per i valori delle chiavi con una pendenza data (le tangenti) in ognuna: è l'interpolazione CUBICSPLINE delle animazioni di glTF. (21)
 
@@ -438,10 +444,14 @@ mare. Il motore usa solo la prima. (3)
 
 **Rate Control** — il pacchetto CIGI con cui l'host dice all'IG "muovila tu, a queste velocità" (un'entità o una parte), fino al prossimo comando. (22)
 
+**RPR-FOM** (*Real-time Platform Reference*, SISO-STD-001) — il FOM delle simulazioni militari: DIS rifatto in HLA, con gli stessi numeri e strutture diverse (Spatial, ArticulatedParametersArray...). (24)
+
 **Raffica** — la variazione lenta del vento attorno alla media. Muove l'increspatura e la schiuma, non le onde lunghe, che seguono il vento medio. (13)
 
 **Rebasing** — spostare l'origine di Unreal vicino alla camera, per tenere piccoli
 i numeri. (2)
+
+**RTI** (*Run-Time Infrastructure*) — il programma (di terze parti: Pitch, MÄK, OpenRTI) attraverso cui i federati HLA si parlano. GeoWorld lo usa solo se compilato con `GEOWORLD_HLA_RTI`. (24)
 
 **Rientro** — quando un aggiornamento non coincide con l'estrapolazione, l'errore si smaltisce in una frazione di secondo con una curva morbida, invece di saltare (scatto) o ignorarlo (deriva). `geo.Entities.Blend`. (20)
 
@@ -744,6 +754,7 @@ il primo comando da provare quando non si vede niente. (6)
 | `Private/ModelLibrary/GeoModelLibrary.cpp` | i modelli letti su un thread di lavoro, mesh, texture e materiali sul game thread |
 | `Public/Entities/SharedMemoryFormat.h` | il formato della memoria condivisa e il seqlock (puro) |
 | `Public/Entities/Bytes.h` | i numeri nei due ordini dei byte, per CIGI e DIS (puro) |
+| `Public/Hla/HlaEncoding.h`, `RprFom.h` | HLA: la codifica di IEEE 1516.2 (allineamenti, stringhe), l'RPR-FOM 2.0 (Spatial, parti, il traduttore degli attributi a pezzi, le interazioni, la pubblicazione) (puri) |
 | `Public/Dis/DisPdu.h`, `DisTranslator.h`, `DisPublisher.h` | DIS: le PDU, la traduzione (aspetto, parti, accelerazione nel mondo, l'orologio di ogni simulatore, il battito), la pubblicazione con le soglie (puri) |
 | `Public/Cigi/CigiPackets.h`, `CigiTranslator.h` | CIGI 3.3: i pacchetti (l'ordine dei byte, i campi a bit), il traduttore con la memoria dell'host, l'ambiente, le viste, le risposte (puri) |
 | `Public/Sources/GeoEntitySource.h` | l'interfaccia di una sorgente, la coda MPSC |
@@ -755,11 +766,19 @@ il primo comando da provare quando non si vede niente. (6)
 | `Public/GeoEntitySubsystem.h`, `GeoEntitySettings.h` | il subsystem (registro, attori con le parti dei modelli, suolo, nomi, camera), le impostazioni |
 | `Private/GeoEntitiesModule.cpp` | i comandi `geo.Entities.*`, la riga delle stampe |
 
+### GeoHla — HLA, opzionale (Fase 7)
+
+| File | Contenuto |
+|---|---|
+| `GeoHla.Build.cs` | cerca l'RTI in `GEOWORLD_HLA_RTI` (e le librerie in `GEOWORLD_HLA_LIBS`); senza, `WITH_GEOWORLD_HLA=0` |
+| `Private/GeoHlaFederate.cpp` | il federato su un thread suo (connect, join, subscribe, evoke, reflect, publish), solo con l'RTI |
+| `Public/GeoHlaSubsystem.h` | spari e detonazioni, la camera pubblicata come oggetto Platform; `Private/GeoHlaModule.cpp`: `geo.Hla.*` |
+
 ### Strumenti
 
 | File | Contenuto |
 |---|---|
-| `Tools/StandaloneTests/*` | i ventuno eseguibili di test senza Unreal |
+| `Tools/StandaloneTests/*` | i ventidue eseguibili di test senza Unreal |
 | `Tools/StandaloneTests/make_dis_fixture.py` | le PDU di prova di DIS scritte da open-dis |
 | `Tools/StandaloneTests/make_blender_tank.py` | il carro della fixture `blender_tank.glb`, fatto con Blender |
 | `Tools/StandaloneTests/geomodel_info.cpp` | `geomodel_info`: cosa c'è dentro un modello (`.flt`, `.obj`, `.gltf`, `.glb`), senza Unreal |
@@ -821,6 +840,8 @@ il primo comando da provare quando non si vede niente. (6)
 | `docs/cigi-verifica.md` | come provare CIGI con l'host finto |
 | `docs/dis-design.md` | DIS: le PDU, la traduzione, il tempo, il battito, gli eventi, la pubblicazione; che cosa manca |
 | `docs/dis-verifica.md` | come provare DIS con la rete finta |
+| `docs/hla-design.md` | HLA: l'RTI opzionale, la codifica, l'RPR-FOM, il federato evocato, la pubblicazione; i rischi |
+| `docs/hla-verifica.md` | come provare HLA (senza RTI, con un gateway, con un RTI) |
 | `docs/fase8-design.md` | strade, ferrovie, piste; il programma delle fasi 8–12 |
 | `docs/fase8-verifica.md` | come provare le strade |
 | `docs/strade-3d.md` | strade 3D da vicino, e il flash del rebase |

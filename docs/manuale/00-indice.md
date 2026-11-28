@@ -60,6 +60,7 @@ Due convenzioni tipografiche:
 | 21 | `21-modelli.md` | Fase 7, i modelli (M1, M2) — Dai file del database alle parti che si muovono: OpenFlight, OBJ e glTF, le trappole (la mano, l'avanti, gli angoli matematici, le unità, le UV, i colori lineari), il rig, Prima · Moto · Dopo, switch e LOD, le texture da cercare o dentro il file, i materiali PBR, le animazioni dei file (curve, slerp, Hermite), il lavoro su due thread, la conversione dei formati chiusi |
 | 22 | `22-cigi.md` | Fase 7, CIGI — Un simulatore comanda, GeoWorld disegna: la vita di un frame, i byte (il numero magico, i campi a bit, due scritture indipendenti), dal pacchetto all'entità (CIGI dice le cose una volta, il moto fra un messaggio e l'altro, madri e figlie), parti e aspetto, il cielo e il meteo dell'host, la camera in cabina senza tremolio, HAT/HOT e linee di vista |
 | 23 | `23-dis.md` | Fase 7, DIS — Una rete senza capo: le PDU e tre scritture degli stessi byte (open-dis compreso), gli angoli rispetto a ECEF, le parti in radianti, l'accelerazione negli assi del corpo (il teorema del trasporto), l'orologio di ogni simulatore, il battito e i 12 secondi, l'aspetto, gli spari; pubblicare la camera quando chi ascolta sbaglierebbe troppo |
+| 24 | `24-hla.md` | Fase 7, HLA — Parlare attraverso un intermediario: l'RTI e il modulo che si compila anche senza, il gateway DIS↔HLA, la codifica con gli allineamenti (Spatial), gli attributi che arrivano a pezzi, l'oggetto e il suo nome, il federato evocato, pubblicare solo Spatial |
 
 Tutti i comandi della console di Unreal, con la spiegazione di ognuno, sono in
 `docs/comandi-unreal.md` (generato dal codice; in Unreal: `geo.Help`).
@@ -67,7 +68,7 @@ Tutti i comandi della console di Unreal, con la spiegazione di ognuno, sono in
 La Fase 7 (entità, CIGI, DIS, HLA) ha il primo pezzo (capitolo 20: lo strato
 puro, la memoria condivisa, il modulo `GeoEntities`), i modelli dai file
 (capitolo 21: formati, animazioni, articolazioni, termica, collisioni, danno,
-luci), CIGI (capitolo 22) e DIS (capitolo 23); HLA è progettato in `docs/fase7-design.md`. Il programma dalla Fase 8 alla 12 (strade, acqua,
+luci), CIGI (capitolo 22), DIS (capitolo 23) e HLA (capitolo 24). Il programma dalla Fase 8 alla 12 (strade, acqua,
 edifici, vegetazione, atmosfera) è nella sezione 0 di `docs/fase8-design.md`.
 
 Il capitolo 11 è arrivato dopo le sei fasi e **cambia** alcune scelte dei

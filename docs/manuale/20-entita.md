@@ -422,8 +422,8 @@ volta per tutte, più `bListenOnStart`.
   modello per indice, le quote sul mare, le risposte sul terreno.
 - **DIS**: fatto, nel capitolo 23, con la direzione **di uscita** (la camera
   pubblicata).
-- **HLA**: per ultimo, in un modulo **opzionale**: vuole un RTI di terze
-  parti, e nessuno deve aver bisogno di un RTI per compilare GeoWorld.
+- **HLA**: fatto, nel capitolo 24, in un modulo **opzionale** (`GeoHla`): si
+  compila sempre, e parla con un RTI solo se lo trova.
 - **I modelli veri** al posto delle scatole: il capitolo 21 (il primo pezzo
   c'è: OpenFlight e OBJ da una cartella qualsiasi, con le parti mobili).
 

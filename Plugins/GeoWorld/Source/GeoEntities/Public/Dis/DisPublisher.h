@@ -130,6 +130,18 @@ namespace GeoWorld::Dis
 		 */
 		bool Update(const Entities::FEntityState& Truth, uint32_t AppearanceBits, double SecondsInHour, bool bAbsolute, std::vector<uint8_t>& Out)
 		{
+			if (!Decide(Truth, AppearanceBits)) { return false; }
+			WriteEntityState(Out, Build(Truth, AppearanceBits, SecondsInHour, bAbsolute));
+			return true;
+		}
+
+		/**
+		 * Solo la decisione (la usa anche HLA, che manda attributi e non PDU):
+		 * vero se chi ascolta sbaglierebbe troppo, e allora Truth diventa
+		 * l'ultimo stato mandato.
+		 */
+		bool Decide(const Entities::FEntityState& Truth, uint32_t AppearanceBits)
+		{
 			const char* Why = nullptr;
 			if (!bSent) { Why = "prima"; }
 			else if (bForce) { Why = "a richiesta"; }
@@ -148,7 +160,6 @@ namespace GeoWorld::Dis
 			LastSent = Truth;
 			LastAppearance = AppearanceBits;
 			++SentCount;
-			WriteEntityState(Out, Build(Truth, AppearanceBits, SecondsInHour, bAbsolute));
 			return true;
 		}
 

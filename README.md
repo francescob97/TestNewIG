@@ -105,7 +105,15 @@ Il progetto `TestNewIG` e' un guscio vuoto: tutto il codice vive in
       open-dis; una rete finta (`geoworld demo-dis`); `geo.Dis.*`
       *(`docs/dis-design.md`, prova: `docs/dis-verifica.md`, per chi impara:
       `docs/manuale/23-dis.md`)*.
-      Poi HLA
+      **HLA (RPR-FOM 2.0)**: il modulo opzionale `GeoHla`, che si compila
+      sempre e parla con un RTI solo se lo trova (`GEOWORLD_HLA_RTI`); la
+      codifica di IEEE 1516.2 con gli allineamenti e l'RPR-FOM nello strato
+      puro (gli attributi a pezzi, le interazioni, la pubblicazione con le
+      soglie di DIS); il federato evocato su un thread suo; `geo.Hla.*`. Senza
+      RTI: un gateway DIS-HLA e `geo.Dis.Listen`. *Scritto senza un RTI: la
+      prima federazione vera e' la prova (`docs/hla-design.md`, prova:
+      `docs/hla-verifica.md`, per chi impara: `docs/manuale/24-hla.md`)*.
+      Poi le viste multiple
 - [x] **Fase 8** — strade, ferrovie e piste da OpenStreetMap, dipinte da lontano e
       **3D da vicino** *(`docs/fase8-design.md`, prova: `docs/fase8-verifica.md`,
       strade 3D, transizioni morbide del terreno e flash: `docs/strade-3d.md`)*
@@ -251,7 +259,7 @@ la build unity (nomi che si scontrano, globali nascosti, include che arrivano
 da un altro file), metodi inesistenti chiamati sulle nostre classi, nomi che in
 Unreal sono macro (`PI`).
 
-1196 test C++ in totale, piu' 291 test Python della pipeline.
+1219 test C++ in totale, piu' 291 test Python della pipeline.
 
 **Dopo la prima prova su Torino** (materiale, scene Sentinel, prestazioni): `docs/prova-torino.md`.
 **Dopo la seconda** (troppi triangoli, RAM): `docs/prova-torino-2.md`.

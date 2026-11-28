@@ -301,3 +301,13 @@ else()
 endif()
 add_test(NAME geodis COMMAND geodis_tests
 	${CMAKE_CURRENT_SOURCE_DIR}/../../Source/GeoTiles/TestData/dis_fixture.bin)
+
+# HLA: la codifica di IEEE 1516.2 e l'RPR-FOM 2.0 (senza RTI).
+add_executable(geohla_tests geohla_main.cpp)
+target_include_directories(geohla_tests PRIVATE ${GEOENTITIES_DIR}/Public ${GEOCORE_DIR}/Public)
+if (MSVC)
+	target_compile_options(geohla_tests PRIVATE /W4)
+else()
+	target_compile_options(geohla_tests PRIVATE -Wall -Wextra -Werror=shadow -O2)
+endif()
+add_test(NAME geohla COMMAND geohla_tests)
