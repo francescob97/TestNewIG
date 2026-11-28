@@ -35,6 +35,7 @@ import time
 
 from . import __version__, tiling, tileformat, geoid, environment, fetch as fetch_module, manifest as manifest_module
 from . import starbuild
+from . import cigi
 from . import entitygen
 from . import modelconvert
 from . import (fetchimagery, imagecut, imageformat, imagerybuild,
@@ -937,6 +938,21 @@ def command_demo_entities(args: argparse.Namespace) -> int:
     return 0
 
 
+def command_demo_cigi(args: argparse.Namespace) -> int:
+    if args.fixture:
+        cigi.main_fixture(args.fixture)
+        log(f"Scritto il messaggio di prova per i test C++: {args.fixture}")
+        return 0
+    try:
+        sent, received = cigi.run_demo(ig_host=args.ig, ig_port=args.port, reply_port=args.reply_port, rate=args.rate,
+                                       duration=args.duration, centre_lat=args.lat, centre_lon=args.lon, report=log)
+    except (ValueError, OSError) as error:
+        log(f"ERRORE: {error}")
+        return 1
+    log(f"Mandati {sent} messaggi, ricevute {received} risposte.")
+    return 0
+
+
 def command_convert_models(args: argparse.Namespace) -> int:
     tools = modelconvert.find_tools(osgconv=args.osgconv, fbx2gltf=args.fbx2gltf, blender=args.blender)
     try:
@@ -1259,6 +1275,20 @@ def build_parser() -> argparse.ArgumentParser:
     demo.add_argument("--name", default=entitygen.NAME, help=f"il nome della memoria (default {entitygen.NAME})")
     demo.add_argument("--fixture", help="invece di girare, scrive la fixture dei test C++ in questo file")
     demo.set_defaults(func=command_demo_entities)
+
+    demo_cigi = subparsers.add_parser(
+        "demo-cigi", help="CIGI: un host finto (aerei, elicottero, auto, un carro) che manda la scena a geo.Cigi.Listen")
+    demo_cigi.add_argument("--ig", default="127.0.0.1", help="l'indirizzo dell'IG, cioe' del PC con Unreal (default 127.0.0.1)")
+    demo_cigi.add_argument("--port", type=int, default=cigi.IG_PORT, help=f"la porta dell'IG (default {cigi.IG_PORT})")
+    demo_cigi.add_argument("--reply-port", type=int, default=cigi.HOST_PORT,
+                           help=f"dove ascoltare le risposte (default {cigi.HOST_PORT})")
+    demo_cigi.add_argument("--rate", type=float, default=60.0, help="frame al secondo (default 60)")
+    demo_cigi.add_argument("--duration", type=float, help="per quanti secondi (default: finche' non lo fermi con Ctrl+C)")
+    demo_cigi.add_argument("--lat", type=float, default=entitygen.DEFAULT_CENTRE[0],
+                           help=f"il centro della scena (default {entitygen.DEFAULT_CENTRE[0]}, Torino)")
+    demo_cigi.add_argument("--lon", type=float, default=entitygen.DEFAULT_CENTRE[1])
+    demo_cigi.add_argument("--fixture", help="invece di girare, scrive il messaggio di prova dei test C++ in questo file")
+    demo_cigi.set_defaults(func=command_demo_cigi)
 
     convert = subparsers.add_parser(
         "convert-models",

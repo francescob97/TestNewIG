@@ -80,7 +80,7 @@ per fare prima. Fa scontrare le funzioni omonime nei namespace anonimi. (1)
 
 **Catabatica** — l'aria fredda che la notte scivola giù per i pendii: pochi metri di spessore, un paio di m/s, si raccoglie nei fondovalle. (14)
 
-**CIGI** (*Common Image Generator Interface*) — il protocollo nato apposta per gli Image Generator: l'host comanda, l'IG obbedisce. Angoli rispetto al NED del punto, il modello per indice. Il prossimo pezzo della Fase 7. (20)
+**CIGI** (*Common Image Generator Interface*) — il protocollo nato apposta per gli Image Generator: l'host comanda, l'IG obbedisce. Un messaggio UDP per frame fatto di pacchetti; angoli rispetto al NED del punto, quote sul mare, il modello per indice. `geo.Cigi.Listen`. (20, 22)
 
 **Circuito (dei lampioni)** — i lampioni accesi dalla stessa fotocellula: qui una cella di ~300 m. Una via si accende tutta insieme, quella accanto qualche minuto dopo. (19)
 
@@ -135,7 +135,7 @@ possano leggere pezzi via rete senza scaricarlo tutto. (7)
 
 **Draco** — una compressione della geometria dei glTF (di Google). Non la leggiamo: un file che la richiede va riesportato senza (Blender lo fa). (21)
 
-**HAT / HOT** — *Height Above Terrain*, quanto un punto sta sopra il terreno; *Height Of Terrain*, la quota del terreno in un punto. Domande che CIGI fa all'IG, sul terreno disegnato. (21)
+**HAT / HOT** — *Height Above Terrain*, quanto un punto sta sopra il terreno; *Height Of Terrain*, la quota del terreno in un punto (sul mare, per CIGI). Domande che l'host fa all'IG, sul terreno disegnato. (21, 22)
 
 **Draw call** — una richiesta di disegno dalla CPU alla scheda video. Ogni tile
 oggi ne costa una. (6)
@@ -254,6 +254,8 @@ puro è così, per non dover esportare simboli dalle DLL. (0, 1)
 
 **HISM** (`UHierarchicalInstancedStaticMeshComponent`) — un componente che disegna migliaia di copie della stessa mesh, raggruppate in un albero gerarchico: per ogni gruppo sceglie se è visibile e quale LOD. Gli alberi sono HISM. (16)
 
+**Host (CIGI)** — il simulatore che comanda l'IG: decide dove stanno le entità, che ore sono, che tempo fa, e fa le domande sul terreno. (22)
+
 **Horizon culling** — scartare ciò che sta oltre la curvatura della Terra. Oggi sul rettangolo della tile nello spazio scalato. (5, 11)
 
 **IVE / OSGB** — i formati binari interni di OpenSceneGraph: cambiano con la versione della libreria. Si convertono con `osgconv modello.ive modello.flt`. (21)
@@ -334,12 +336,16 @@ Est → Y, Alto → Z. (2)
 **Normale geodetica** — la perpendicolare all'ellissoide. Non punta al centro
 della Terra. (2)
 
+**Numero magico (CIGI)** — 0x8000 nei byte 6-7 di IG Control e Start of Frame: arriva come `80 00` se chi scrive è big-endian, `00 80` se little-endian. Dice a chi legge in che ordine sono i byte. (22)
+
 **Nucleo (di un rovescio)** — il centro di un rovescio, dove l'intensità sale al massimo. La grandine cade lì, mai ai margini. (15)
 
 **OBJ** (Wavefront) — un formato di modelli in testo: vertici, UV, normali, facce, e i materiali in un file `.mtl` accanto. Semplice, senza gerarchia né parti mobili; utile per le prove e per gli scambi. (21)
 
 **Ondulazione** (`N`) — la differenza fra geoide ed ellissoide. In Italia fra +42
 e +52 m. (3)
+
+**Opcode** — il numero che apre un pacchetto (CIGI: 2 Entity Control, 24 HAT/HOT Request, 101 Start of Frame...), seguito dalla lunghezza: chi non lo conosce lo salta. (22)
 
 **OpenFlight** (`.flt`) — il formato dei modelli della simulazione visiva da trent'anni: binario, big-endian, una sequenza di record con Push e Pop per la gerarchia, palette di colori, texture e materiali, e i nodi che servono a un IG (DOF, switch, LOD, sequenze, riferimenti esterni, punti luce, codici IR). (21)
 
@@ -354,6 +360,8 @@ edifici, boschi, acqua. Licenza ODbL, da citare. Fonte della Fase 8 e delle succ
 
 **Ortofoto** — immagine aerea o satellitare raddrizzata, in cui ogni pixel sta alla
 sua coordinata. (7)
+
+**Ownship** — in CIGI l'entità 0, il velivolo di chi pilota: la vista 0 ci sta attaccata, se l'host non dice altro. (22)
 
 **Palette** — in OpenFlight, le tabelle all'inizio del file (colori, texture, materiali, vertici) che le facce nominano per indice invece di ripetere. (21)
 
@@ -421,6 +429,8 @@ mare. Il motore usa solo la prima. (3)
 **Quota neve** — la quota sopra cui la precipitazione cade come neve: 300 m sotto lo zero termico (i fiocchi ci mettono qualche centinaio di metri a fondere), con 150 m di neve mista sopra e sotto. (15)
 
 **Registro (delle entità)** — tutte le entità conosciute, anche lontane; solo le vicine hanno un attore. Chiave: sorgente + numero (`FEntityRegistry`). (20)
+
+**Rate Control** — il pacchetto CIGI con cui l'host dice all'IG "muovila tu, a queste velocità" (un'entità o una parte), fino al prossimo comando. (22)
 
 **Raffica** — la variazione lenta del vento attorno alla media. Muove l'increspatura e la schiuma, non le onde lunghe, che seguono il vento medio. (13)
 
@@ -498,6 +508,8 @@ marcata sRGB. (7)
 **Snapshot** — la copia della georeferenziazione che i thread ricevono, invece di
 toccare il subsystem. (2)
 
+**Start of Frame** — il primo pacchetto di ogni messaggio dell'IG all'host: il frame dell'IG, l'ultimo frame dell'host ricevuto, il tempo, il modo. (22)
+
 **Stampe della posizione** — il riquadro a destra con latitudine, longitudine, quota (ellissoide, livello del mare, dal suolo) e rotta. Disegnato con `UDebugDrawService`, anche nell'editor. (13)
 
 **Stato termico** — un numero per ogni brezza (fra −1 e 1) che dice quanto la terra è più calda (positivo) o più fredda (negativo) di quello che ha attorno. Insegue la spinta del sole con il suo ritardo: per questo la brezza di mare arriva a metà mattina e cala dopo il tramonto. (14)
@@ -555,6 +567,8 @@ A 6.371 km è 64 cm, a 10 km è 0,6 mm. (2)
 collector. (1)
 
 **UpdateTextureRegions** — riscrive i pixel di una texture esistente: l'oggetto resta lo stesso, quindi chi lo usa non va avvisato. La copia la fa il render thread più tardi: i dati vanno tenuti vivi fino ad allora. Così si aggiorna la grandine posata. (15)
+
+**Vista (CIGI)** — un punto di vista attaccato a un'entità con uno spostamento e degli angoli (View Control) e un campo visivo (View Definition). GeoWorld ci mette la camera, nello stesso frame dell'entità. (22)
 
 **Vento di gradiente** — il vento sopra lo strato limite, che non sente il suolo. Con 10 m/s alla stazione meteo è ~17 m/s. (14)
 
@@ -704,7 +718,7 @@ il primo comando da provare quando non si vede niente. (6)
 
 | File | Contenuto |
 |---|---|
-| `GeoEntities.Build.cs` | dipende da GeoCore, GeoTiles, GeoRender (e `MeshDescription`, `StaticMeshDescription`, `ImageWrapper` per i modelli) |
+| `GeoEntities.Build.cs` | dipende da GeoCore, GeoTiles, GeoRender (e `MeshDescription`, `StaticMeshDescription`, `ImageWrapper` per i modelli, `Sockets` e `Networking` per CIGI) |
 | `Public/Entities/EntityState.h` | lo stato canonico, il quaternione, la chiave, il tipo di DIS (puro) |
 | `Public/Entities/EntityFrames.h` | le tre trappole: NED, Eulero, angoli CIGI e DIS, assi dell'attore (puro) |
 | `Public/Entities/DeadReckoning.h` | estrapolazione, rientro, l'ora di DIS, l'orologio della simulazione (puro) |
@@ -721,8 +735,11 @@ il primo comando da provare quando non si vede niente. (6)
 | `Public/Models/Visibility.h` | le luci delle entità, i pixel da lontano, l'assetto da quattro punti, le scie (puro) |
 | `Private/ModelLibrary/GeoModelLibrary.cpp` | i modelli letti su un thread di lavoro, mesh, texture e materiali sul game thread |
 | `Public/Entities/SharedMemoryFormat.h` | il formato della memoria condivisa e il seqlock (puro) |
+| `Public/Cigi/CigiPackets.h`, `CigiTranslator.h` | CIGI 3.3: i pacchetti (l'ordine dei byte, i campi a bit), il traduttore con la memoria dell'host, l'ambiente, le viste, le risposte (puri) |
 | `Public/Sources/GeoEntitySource.h` | l'interfaccia di una sorgente, la coda MPSC |
 | `Private/Sources/GeoSharedMemory*.cpp` | la memoria con il nome (Windows, Linux, macOS) e il thread che la legge |
+| `Private/Sources/GeoCigiSource.cpp` | il socket UDP di CIGI e il thread che ascolta l'host |
+| `Public/GeoCigiSubsystem.h` | GeoWorld come IG: cielo e meteo dell'host, la camera della vista, le risposte (`geo.Cigi.*`) |
 | `Public/GeoEntitySubsystem.h`, `GeoEntitySettings.h` | il subsystem (registro, attori con le parti dei modelli, suolo, nomi, camera), le impostazioni |
 | `Private/GeoEntitiesModule.cpp` | i comandi `geo.Entities.*`, la riga delle stampe |
 
@@ -730,7 +747,7 @@ il primo comando da provare quando non si vede niente. (6)
 
 | File | Contenuto |
 |---|---|
-| `Tools/StandaloneTests/*` | i diciannove eseguibili di test senza Unreal |
+| `Tools/StandaloneTests/*` | i venti eseguibili di test senza Unreal |
 | `Tools/StandaloneTests/make_blender_tank.py` | il carro della fixture `blender_tank.glb`, fatto con Blender |
 | `Tools/StandaloneTests/geomodel_info.cpp` | `geomodel_info`: cosa c'è dentro un modello (`.flt`, `.obj`, `.gltf`, `.glb`), senza Unreal |
 | `Tools/StandaloneTests/HlslShim.h` | quel tanto di HLSL che serve a compilare come C++ gli shader di nuvole, suolo, alberi, edifici e cielo |
@@ -765,10 +782,11 @@ il primo comando da provare quando non si vede niente. (6)
 | `geoworld/bldclasses.py`, `bldformat.py`, `bldbuild.py` | la pipeline degli edifici (OpenStreetMap) |
 | `geoworld/starbuild.py` | le stelle vere (il catalogo di Yale) |
 | `geoworld/entitygen.py` | il generatore finto di entità in memoria condivisa (`demo-entities`) |
+| `geoworld/cigi.py` | un host CIGI finto (`demo-cigi`) e la seconda scrittura dei pacchetti |
 | `geoworld.bat`, `geoworld.sh` | la pipeline senza installazione (prepara l'ambiente la prima volta) |
 | `costruisci-dted.bat`, `costruisci-vegetazione.bat`, `costruisci-edifici.bat` | i doppi clic: terreno, alberi, edifici |
 | `geoworld/modelconvert.py` | `convert-models`: i modelli chiusi in `.flt` e `.glb` (osgconv, FBX2glTF, Blender) |
-| `tests/*.py` | 269 test |
+| `tests/*.py` | 280 test |
 
 ### Documenti
 
@@ -785,6 +803,8 @@ il primo comando da provare quando non si vede niente. (6)
 | `docs/fase7-verifica.md` | come provare le entità (memoria condivisa, generatore) |
 | `docs/modelli-design.md` | i modelli delle entità: formati, convenzioni, rig, e la scaletta (articolazioni, termica, collisioni, danno) |
 | `docs/modelli-verifica.md` | come provare i modelli dai file |
+| `docs/cigi-design.md` | CIGI: i pacchetti, le entità, il moto, l'ambiente, le viste, le risposte; che cosa manca |
+| `docs/cigi-verifica.md` | come provare CIGI con l'host finto |
 | `docs/fase8-design.md` | strade, ferrovie, piste; il programma delle fasi 8–12 |
 | `docs/fase8-verifica.md` | come provare le strade |
 | `docs/strade-3d.md` | strade 3D da vicino, e il flash del rebase |

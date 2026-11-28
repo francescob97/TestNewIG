@@ -301,6 +301,52 @@ void UGeoEntitySubsystem::StopAll()
 	DebrisSpawned.Empty();
 	DestroyAllDebris();
 	bFollowing = false;
+	DetachCamera();
+}
+
+bool UGeoEntitySubsystem::AddSource(TUniquePtr<IGeoEntitySource> Source, FString& OutError)
+{
+	if (!Source.IsValid()) { OutError = TEXT("nessuna sorgente"); return false; }
+	for (const TUniquePtr<IGeoEntitySource>& Existing : Sources)
+	{
+		if (Existing->GetAddress() == Source->GetAddress())
+		{
+			OutError = FString::Printf(TEXT("%s: c'e' gia'"), *Source->GetName());
+			return false;
+		}
+	}
+	if (!Source->Open(Queue.ToSharedRef(), OutError)) { return false; }
+	Sources.Add(MoveTemp(Source));
+	return true;
+}
+
+bool UGeoEntitySubsystem::RemoveSource(uint32 SourceId)
+{
+	const int32 Index = Sources.IndexOfByPredicate([SourceId](const TUniquePtr<IGeoEntitySource>& Source) { return Source->GetSourceId() == SourceId; });
+	if (Index == INDEX_NONE) { return false; }
+	Sources[Index]->Close();
+	Sources.RemoveAt(Index);
+	// Quello che resta in coda di questa sorgente si scarta (DrainQueue): i numeri delle sorgenti non tornano mai.
+	RemovedSources.Add(SourceId);
+	for (const FEntityKey& Key : Registry.RemoveSource(SourceId)) { ForgetEntity(Key); }
+	if (bCameraAttached && CameraKey.Source == SourceId) { DetachCamera(); }
+	return true;
+}
+
+bool UGeoEntitySubsystem::HasSource(uint32 SourceId) const
+{
+	return Sources.ContainsByPredicate([SourceId](const TUniquePtr<IGeoEntitySource>& Source) { return Source->GetSourceId() == SourceId; });
+}
+
+void UGeoEntitySubsystem::ForgetEntity(const FEntityKey& Key)
+{
+	DestroyVisual(Key);
+	CommandedStores.Remove(Key);
+	CommandedEngine.Remove(Key);
+	ThermalTracks.Remove(Key);
+	DamageStates.Remove(Key);
+	DebrisSpawned.Remove(Key);
+	if (bEntityHidden && HiddenKey == Key) { bEntityHidden = false; }
 }
 
 TArray<FString> UGeoEntitySubsystem::DescribeSources() const
@@ -407,15 +453,7 @@ void UGeoEntitySubsystem::Tick(float DeltaTime)
 	if (Now >= NextExpire)
 	{
 		NextExpire = Now + EntityExpirePeriodS;
-		for (const FEntityKey& Key : Registry.Expire(Now, TimeoutSeconds))
-		{
-			DestroyVisual(Key);
-			CommandedStores.Remove(Key);
-			CommandedEngine.Remove(Key);
-			ThermalTracks.Remove(Key);
-			DamageStates.Remove(Key);
-			DebrisSpawned.Remove(Key);
-		}
+		for (const FEntityKey& Key : Registry.Expire(Now, TimeoutSeconds)) { ForgetEntity(Key); }
 	}
 	if (Now >= NextSelection)
 	{
@@ -440,12 +478,14 @@ void UGeoEntitySubsystem::DrainQueue(double Now)
 	int64 Applied = 0;
 	while (Queue->Dequeue(Update))
 	{
+		// Una sorgente tolta (RemoveSource) puo' aver lasciato aggiornamenti in coda: non devono ricreare le sue entita'.
+		if (RemovedSources.Contains(Update.Key.Source)) { continue; }
 		const uint64 LateBefore = Registry.Find(Update.Key) ? Registry.Find(Update.Key)->Late : 0;
 		const uint32 SnapsBefore = Registry.Find(Update.Key) ? Registry.Find(Update.Key)->Track.Snaps() : 0;
 		const EApplyResult Result = Registry.Apply(Update);
 		if (Result == EApplyResult::Removed)
 		{
-			DestroyVisual(Update.Key);
+			ForgetEntity(Update.Key);
 			continue;
 		}
 		if (const FEntityRecord* Record = Registry.Find(Update.Key))
@@ -938,6 +978,7 @@ bool UGeoEntitySubsystem::Follow(const FString& What, FString& OutDescription)
 		if (!Best || D < BestDistance) { Best = &Record; BestDistance = D; }
 	});
 	if (!Best) { return false; }
+	DetachCamera();
 	bFollowing = true;
 	FollowedKey = Best->Key;
 	FollowedLabel = Best->Label.empty() ? FString::Printf(TEXT("#%llu"), Best->Key.Native) : ToFString(Best->Label);
@@ -945,8 +986,93 @@ bool UGeoEntitySubsystem::Follow(const FString& What, FString& OutDescription)
 	return true;
 }
 
+bool UGeoEntitySubsystem::GetEntityWorldPose(const FEntityKey& Key, FVector& OutLocation, FQuat& OutRotation)
+{
+	const FEntityRecord* Record = Registry.Find(Key);
+	if (!Record) { return false; }
+	Core::FGeodetic Where;
+	return ComputeTransform(*Record, Visuals.Find(Key), FPlatformTime::Seconds(), OutLocation, OutRotation, Where);
+}
+
+bool UGeoEntitySubsystem::GetEntityPoseEcef(const FEntityKey& Key, Core::FEcef& OutPosition, FQuatD& OutOrientation) const
+{
+	const FEntityRecord* Record = Registry.Find(Key);
+	if (!Record) { return false; }
+	const FDrawnPose Pose = Registry.PoseAt(*Record, FPlatformTime::Seconds());
+	OutPosition = Pose.Position;
+	OutOrientation = Pose.Orientation;
+	const FVisual* Visual = Visuals.Find(Key);
+	if (Record->bClampToGround && Visual && Visual->bHasGround)
+	{
+		Core::FGeodetic Where = Core::EcefToGeodetic(Pose.Position);
+		Where.HeightM = Visual->GroundM;
+		OutPosition = Core::GeodeticToEcef(Where);
+	}
+	return true;
+}
+
+void UGeoEntitySubsystem::AttachCamera(const FEntityKey& Key, const FVector& OffsetBodyM, const FRotator& RelativeDeg, double HorizontalFovDeg, bool bHideEntity)
+{
+	if (bEntityHidden && (HiddenKey != Key || !bHideEntity)) { ShowHiddenEntity(); }
+	bCameraAttached = true;
+	bFollowing = false;
+	CameraKey = Key;
+	CameraOffsetM = OffsetBodyM;
+	CameraRelative = RelativeDeg;
+	CameraFovDeg = HorizontalFovDeg;
+	bCameraHidesEntity = bHideEntity;
+}
+
+void UGeoEntitySubsystem::DetachCamera()
+{
+	bCameraAttached = false;
+	ShowHiddenEntity();
+}
+
+void UGeoEntitySubsystem::ShowHiddenEntity()
+{
+	if (!bEntityHidden) { return; }
+	bEntityHidden = false;
+	if (FVisual* Visual = Visuals.Find(HiddenKey))
+	{
+		if (AActor* Actor = Visual->Actor.Get()) { Actor->SetActorHiddenInGame(false); }
+	}
+}
+
+void UGeoEntitySubsystem::UpdateAttachedCamera(double Now)
+{
+	UWorld* World = GetWorld();
+	APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
+	APawn* Pawn = Player ? Player->GetPawn() : nullptr;
+	const FEntityRecord* Record = Registry.Find(CameraKey);
+	if (!Record || !Pawn) { return; }
+	FVisual* Visual = Visuals.Find(CameraKey);
+	FVector Location;
+	FQuat Rotation;
+	Core::FGeodetic Where;
+	if (!ComputeTransform(*Record, Visual, Now, Location, Rotation, Where)) { return; }
+	// Gli assi del corpo (avanti, destra, GIU') in quelli dell'attore (avanti, destra, ALTO): z cambia segno.
+	const FVector OffsetActor(CameraOffsetM.X, CameraOffsetM.Y, -CameraOffsetM.Z);
+	Pawn->SetActorLocation(Location + Rotation.RotateVector(OffsetActor * Units::MetersToUu));
+	// Imbardata a destra, beccheggio in su, rollio a destra: in Unreal gli stessi segni.
+	Player->SetControlRotation((Rotation * CameraRelative.Quaternion()).Rotator());
+	if (CameraFovDeg > 1.0 && Player->PlayerCameraManager)
+	{
+		Player->PlayerCameraManager->SetFOV(static_cast<float>(FMath::Clamp(CameraFovDeg, 5.0, 170.0)));
+	}
+	// Nascosta a ogni frame: un attore rifatto (usci' dal raggio e rientro') nasce visibile.
+	AActor* Actor = Visual ? Visual->Actor.Get() : nullptr;
+	if (Actor && bCameraHidesEntity)
+	{
+		if (!Actor->IsHidden()) { Actor->SetActorHiddenInGame(true); }
+		bEntityHidden = true;
+		HiddenKey = CameraKey;
+	}
+}
+
 void UGeoEntitySubsystem::UpdateFollow(double Now)
 {
+	if (bCameraAttached) { UpdateAttachedCamera(Now); return; }
 	if (!bFollowing) { return; }
 	const FEntityRecord* Record = Registry.Find(FollowedKey);
 	UWorld* World = GetWorld();

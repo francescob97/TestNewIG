@@ -29,6 +29,30 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Sorgenti")
 	FString SharedMemoryName = TEXT("GeoWorldEntities");
 
+	/** All'avvio del Play si mette in ascolto di un host CIGI (come geo.Cigi.Listen). */
+	UPROPERTY(Config, EditAnywhere, Category = "CIGI")
+	bool bCigiListenOnStart = false;
+
+	/** La porta UDP su cui l'IG (GeoWorld) riceve i messaggi dell'host: 8004 per convenzione. */
+	UPROPERTY(Config, EditAnywhere, Category = "CIGI", meta = (ClampMin = "1", ClampMax = "65535"))
+	int32 CigiPort = 8004;
+
+	/** La porta dell'host a cui rispondere (Start of Frame e risposte): 8005 per convenzione; 0 = la porta da cui scrive l'host. */
+	UPROPERTY(Config, EditAnywhere, Category = "CIGI", meta = (ClampMin = "0", ClampMax = "65535"))
+	int32 CigiReplyPort = 8005;
+
+	/** La camera guarda dalla vista 0 di CIGI (attaccata all'entita' che dice l'host; di solito la 0, l'ownship). */
+	UPROPERTY(Config, EditAnywhere, Category = "CIGI")
+	bool bCigiDrivesCamera = true;
+
+	/** Il cielo e il meteo seguono l'host (Celestial Sphere, Atmosphere, Weather Control). */
+	UPROPERTY(Config, EditAnywhere, Category = "CIGI")
+	bool bCigiDrivesEnvironment = true;
+
+	/** L'ora di Celestial Sphere e' locale (falso: UTC, come vuole la ICD 3.3). */
+	UPROPERTY(Config, EditAnywhere, Category = "CIGI")
+	bool bCigiLocalTime = false;
+
 	/**
 	 * La cartella dei modelli (fuori dal progetto va benissimo): i file delle
 	 * regole della tabella (F16/f16.flt) partono da qui, e le texture che un

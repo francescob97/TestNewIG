@@ -87,7 +87,16 @@ Il progetto `TestNewIG` e' un guscio vuoto: tutto il codice vive in
       dimensione minima in pixel, il puntino da lontano, l'assetto sul terreno
       (quattro punti) e sulle onde, scarico, polvere, scie di condensazione e
       delle navi *(`docs/modelli-design.md`, sezione 18)*.
-      Poi CIGI, DIS, HLA
+      **CIGI 3.3**: GeoWorld fa da generatore di immagini. I pacchetti letti e
+      scritti nei due ordini dei byte (provati anche contro una seconda
+      scrittura in Python: stessi byte), le entita' con le quote sul mare, le
+      rate e l'estrapolazione permessa, madri e figlie, le parti e i
+      componenti; il cielo e il meteo dell'host; la camera nella vista CIGI
+      (in cabina, senza tremolio); HAT/HOT, linee di vista, segmenti di
+      collisione e Start of Frame; un host finto (`geoworld demo-cigi`);
+      `geo.Cigi.*` *(`docs/cigi-design.md`, prova: `docs/cigi-verifica.md`,
+      per chi impara: `docs/manuale/22-cigi.md`)*.
+      Poi DIS, HLA
 - [x] **Fase 8** — strade, ferrovie e piste da OpenStreetMap, dipinte da lontano e
       **3D da vicino** *(`docs/fase8-design.md`, prova: `docs/fase8-verifica.md`,
       strade 3D, transizioni morbide del terreno e flash: `docs/strade-3d.md`)*
@@ -233,7 +242,7 @@ la build unity (nomi che si scontrano, globali nascosti, include che arrivano
 da un altro file), metodi inesistenti chiamati sulle nostre classi, nomi che in
 Unreal sono macro (`PI`).
 
-1071 test C++ in totale, piu' 269 test Python della pipeline.
+1155 test C++ in totale, piu' 280 test Python della pipeline.
 
 **Dopo la prima prova su Torino** (materiale, scene Sentinel, prestazioni): `docs/prova-torino.md`.
 **Dopo la seconda** (troppi triangoli, RAM): `docs/prova-torino-2.md`.

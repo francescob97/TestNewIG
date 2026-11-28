@@ -4,7 +4,7 @@
 > Non modificarlo a mano: i controlli statici (`CheckSourceDiscipline.sh`, regola 7)
 > dicono quando e' indietro. In Unreal lo stesso elenco lo da' `geo.Help`.
 
-**188 comandi** in 14 gruppi.
+**196 comandi** in 15 gruppi.
 
 ## Come si usano
 
@@ -55,6 +55,7 @@
 - [Gli edifici](#gli-edifici) — `geo.Buildings.*`, 9 comandi
 - [Il cielo](#il-cielo) — `geo.Sky.*`, 18 comandi
 - [La camera di volo](#la-camera-di-volo) — `geo.Fly.*`, 2 comandi
+- [Cigi](#cigi) — `geo.Cigi.*`, 8 comandi
 - [Entities](#entities) — `geo.Entities.*`, 32 comandi
 - [Lights](#lights) — `geo.Lights.*`, 11 comandi
 
@@ -287,6 +288,19 @@ Solo in Play: velocita' proporzionale alla quota.
 | `geo.Fly` | Sostituisce la camera del Play con una che vola a velocita' proporzionale alla quota. |
 | `geo.Fly.Speed <moltiplicatore>` | scala la velocita' calcolata dalla quota. |
 
+## Cigi
+
+| Comando | Cosa fa |
+|---|---|
+| `geo.Cigi.Listen [porta] [porta risposte]` | GeoWorld fa da IG CIGI 3.3: ascolta l'host sulla porta UDP (default 8004) e risponde alla sua porta (default 8005; 0 = quella da cui scrive). Per provare: geoworld demo-cigi. |
+| `geo.Cigi.Stop` | Smette di fare da IG CIGI: chiude la porta, toglie le entita' dell'host, libera la camera. |
+| `geo.Cigi.Status` | CIGI: la porta, l'host, i frame, le risposte mandate, l'ambiente dell'host, le cose che non gestiamo. |
+| `geo.Cigi.Views` | CIGI: le viste dell'host (View Control e View Definition): entita', spostamento, angoli, campo. |
+| `geo.Cigi.Camera [0\|1] [vista]` | la camera del Play guarda dalla vista CIGI (default la 0, attaccata all'entita' che dice l'host). 0: la camera torna tua. |
+| `geo.Cigi.HideEntity [0\|1]` | l'entita' a cui e' attaccata la vista non si disegna (di serie si': la camera e' in cabina). 0 per una vista esterna. |
+| `geo.Cigi.Environment [0\|1]` | il cielo e il meteo seguono l'host (Celestial Sphere, Atmosphere, Weather Control). 0: restano i nostri. |
+| `geo.Cigi.LocalTime [0\|1]` | l'ora di Celestial Sphere e' locale (di serie no: UTC, come la ICD 3.3; alcuni host mandano quella locale). |
+
 ## Entities
 
 | Comando | Cosa fa |
@@ -359,7 +373,7 @@ Non sono di GeoWorld, ma la documentazione li usa spesso.
 | File | Comandi |
 |---|---|
 | `Plugins/GeoWorld/Source/GeoCore/Private/GeoCoreModule.cpp` | 10 |
-| `Plugins/GeoWorld/Source/GeoEntities/Private/GeoEntitiesModule.cpp` | 32 |
+| `Plugins/GeoWorld/Source/GeoEntities/Private/GeoEntitiesModule.cpp` | 40 |
 | `Plugins/GeoWorld/Source/GeoRender/Private/GeoRenderModule.cpp` | 134 |
 | `Plugins/GeoWorld/Source/GeoTiles/Private/GeoTilesModule.cpp` | 10 |
 | `Plugins/GeoWorld/Source/GeoWorldEditor/Private/GeoTerrainMaterialFactory.cpp` | 1 |

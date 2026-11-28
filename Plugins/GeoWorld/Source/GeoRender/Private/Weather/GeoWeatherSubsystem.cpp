@@ -503,7 +503,13 @@ void UGeoWeatherSubsystem::UpdatePrecipitation(double DeltaSeconds)
 	}
 
 	// La visibilita' segue piano: si smussa l'ESTINZIONE (che si somma), non la distanza.
-	const double Extinction = std::isfinite(Here.AtCamera.VisibilityM) ? Koschmieder / FMath::Max(Here.AtCamera.VisibilityM, 1.0) : 0.0;
+	double Extinction = std::isfinite(Here.AtCamera.VisibilityM) ? Koschmieder / FMath::Max(Here.AtCamera.VisibilityM, 1.0) : 0.0;
+	// La foschia e la nebbia al suolo (se la camera e' dentro): le estinzioni si sommano.
+	if (HazeVisibilityM > 0.0) { Extinction += Koschmieder / FMath::Max(HazeVisibilityM, 1.0); }
+	if (GroundFogVisibilityM > 0.0 && Observer.bValid && Observer.HeightM - Observer.GeoidM < GroundFogTopM)
+	{
+		Extinction += Koschmieder / FMath::Max(GroundFogVisibilityM, 1.0);
+	}
 	SmoothedExtinction += (Extinction - SmoothedExtinction) * (1.0 - FMath::Exp(-DeltaSeconds / VisibilitySeconds));
 	Here.VisibilityM = SmoothedExtinction > 1.0e-7 ? Koschmieder / SmoothedExtinction : 1.0e9;
 

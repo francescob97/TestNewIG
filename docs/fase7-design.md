@@ -450,6 +450,8 @@ GeoRender, non il contrario.
 
 ### 13.3 Il prossimo pezzo
 
+*(CIGI e' fatto: `docs/cigi-design.md`. Restano DIS e HLA.)*
+
 CIGI (sezione 12, punto 3): un adattatore UDP sul suo thread, le Entity
 Control (angoli locali come la memoria condivisa, il modello per indice: la
 tabella ha già `cigi N`), il ground clamp anche di assetto, le risposte

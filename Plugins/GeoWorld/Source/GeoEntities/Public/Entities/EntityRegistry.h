@@ -63,6 +63,12 @@ namespace GeoWorld::Entities
 		bool bTailLights = false;
 		bool bBrakeLights = false;
 		bool bFrozen = false;
+		/**
+		 * Le luci qui sopra sono del protocollo (DIS: sempre). CIGI le dice
+		 * solo se l'host manda il loro componente: finche' non lo fa, le
+		 * accende la notte (Visibility.h) anche se il danno o il motore arrivano.
+		 */
+		bool bLightsKnown = true;
 	};
 
 	/** Un carico su una stazione (DIS: i parametri "attached part"): la stazione e il tipo del carico. */
@@ -147,7 +153,7 @@ namespace GeoWorld::Entities
 		std::vector<Models::FArticulationValue> Articulations;
 		std::vector<FAttachedStore> Stores;
 		FEntityAppearance Appearance;
-		/** Il protocollo manda l'aspetto (DIS): le luci sono le sue. Se no, le accende la notte. */
+		/** Il protocollo manda le luci (DIS; CIGI con il componente delle luci). Se no, le accende la notte. */
 		bool bAppearanceKnown = false;
 		FAttachment Attach;
 	};
@@ -246,7 +252,7 @@ namespace GeoWorld::Entities
 				}
 			}
 			if (Update.bHasStores) { Record.Stores = Update.Stores; }
-			if (Update.bHasAppearance) { Record.Appearance = Update.Appearance; Record.bAppearanceKnown = true; }
+			if (Update.bHasAppearance) { Record.Appearance = Update.Appearance; Record.bAppearanceKnown = Update.Appearance.bLightsKnown; }
 			if (Update.bHasAttach) { Record.Attach = Update.Attach; }
 		}
 

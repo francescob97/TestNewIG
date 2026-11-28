@@ -279,3 +279,14 @@ else()
 	target_compile_options(geovisibility_tests PRIVATE -Wall -Wextra -Werror=shadow -O2)
 endif()
 add_test(NAME geovisibility COMMAND geovisibility_tests)
+
+# CIGI 3.3: i pacchetti, il traduttore, le risposte (con il confronto dei byte del generatore Python).
+add_executable(geocigi_tests geocigi_main.cpp)
+target_include_directories(geocigi_tests PRIVATE ${GEOENTITIES_DIR}/Public ${GEOCORE_DIR}/Public)
+if (MSVC)
+	target_compile_options(geocigi_tests PRIVATE /W4)
+else()
+	target_compile_options(geocigi_tests PRIVATE -Wall -Wextra -Werror=shadow -O2)
+endif()
+add_test(NAME geocigi COMMAND geocigi_tests
+	${CMAKE_CURRENT_SOURCE_DIR}/../../Source/GeoTiles/TestData/cigi_host_frame.bin)

@@ -205,6 +205,16 @@ public:
 	/** La precipitazione toglie visibilita' con la nebbia del livello (default si'). */
 	void SetFogEnabled(bool bInEnabled) { bDriveFog = bInEnabled; }
 	bool IsFogEnabled() const { return bDriveFog; }
+	/**
+	 * Una foschia di fondo, ovunque: la visibilita' in metri (0: nessuna).
+	 * L'estinzione si somma a quella della precipitazione (CIGI: Atmosphere Control).
+	 */
+	void SetHazeVisibility(double VisibilityM) { HazeVisibilityM = FMath::Max(0.0, VisibilityM); }
+	double GetHazeVisibility() const { return HazeVisibilityM; }
+	/** Una nebbia al suolo: la visibilita' dentro (m, 0 nessuna) fino a TopM sul mare (CIGI: Weather Control, strato 0). */
+	void SetGroundFog(double VisibilityM, double TopM) { GroundFogVisibilityM = FMath::Max(0.0, VisibilityM); GroundFogTopM = TopM; }
+	double GetGroundFogVisibility() const { return GroundFogVisibilityM; }
+	double GetGroundFogTop() const { return GroundFogTopM; }
 
 	/** La precipitazione nel punto del mondo dato. Per i Blueprint e gli attori. */
 	UFUNCTION(BlueprintCallable, Category = "GeoWorld|Meteo")
@@ -328,6 +338,10 @@ private:
 	/** Il coefficiente di estinzione smussato (1/m): la visibilita' cambia in qualche secondo. */
 	double SmoothedExtinction = 0.0;
 	bool bDriveFog = true;
+	/** La foschia di fondo e la nebbia al suolo (m; 0 nessuna) e dove finisce la nebbia (m sul mare). */
+	double HazeVisibilityM = 0.0;
+	double GroundFogVisibilityM = 0.0;
+	double GroundFogTopM = 0.0;
 	TUniquePtr<FGeoPrecipitationRenderer> Renderer;
 	/** La grandine posata: la griglia al suolo e la sua texture. */
 	TUniquePtr<FGeoHailMap> HailMap;

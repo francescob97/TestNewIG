@@ -29,5 +29,8 @@ public class GeoEntities : ModuleRules
 		// runtime (FMeshDescription con gli attributi delle static mesh) e le
 		// texture decodificate da Unreal (PNG, JPEG, BMP, TGA...).
 		PrivateDependencyModuleNames.AddRange(new string[] { "MeshDescription", "StaticMeshDescription", "ImageWrapper" });
+
+		// CIGI (docs/cigi-design.md): i socket UDP del motore.
+		PrivateDependencyModuleNames.AddRange(new string[] { "Sockets", "Networking" });
 	}
 }

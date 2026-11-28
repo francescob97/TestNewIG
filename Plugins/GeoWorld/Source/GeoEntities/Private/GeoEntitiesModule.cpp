@@ -6,6 +6,8 @@
 
 #include "GeoCoreModule.h"
 #include "GeoConsoleArgs.h"
+#include "GeoCigiSubsystem.h"
+#include "GeoEntitySettings.h"
 #include "GeoEntitySubsystem.h"
 #include "GeoPositionHudSubsystem.h"
 #include "Geo/Ellipsoid.h"
@@ -737,6 +739,132 @@ static FAutoConsoleCommandWithWorldAndArgs GeoEntitiesEngineCommand(
 	}));
 
 // ============================================================================
+//  CIGI: GeoWorld come generatore di immagini (docs/manuale/22-cigi.md)
+// ============================================================================
+
+namespace GeoCigiConsole
+{
+	static UGeoCigiSubsystem* Get(UWorld* World)
+	{
+		UGeoCigiSubsystem* Cigi = World ? World->GetSubsystem<UGeoCigiSubsystem>() : nullptr;
+		if (!Cigi) { GeoEntitiesConsole::Report(TEXT("CIGI: nessun mondo (apri un livello)"), FColor::Red); }
+		return Cigi;
+	}
+
+	/** "1", "on", "si'" -> vero; "0", "off", "no" -> falso; niente: il contrario di adesso. */
+	static bool Switch(const TArray<FString>& Args, int32 Index, bool bNow)
+	{
+		if (!Args.IsValidIndex(Index)) { return !bNow; }
+		const FString& Word = Args[Index];
+		return Word == TEXT("1") || Word.Equals(TEXT("on"), ESearchCase::IgnoreCase) || Word.StartsWith(TEXT("si"), ESearchCase::IgnoreCase);
+	}
+}
+
+// --- geo.Cigi.Listen ----------------------------------------------------------
+static FAutoConsoleCommandWithWorldAndArgs GeoCigiListenCommand(
+	TEXT("geo.Cigi.Listen"),
+	TEXT("geo.Cigi.Listen [porta] [porta risposte] - GeoWorld fa da IG CIGI 3.3: ascolta l'host sulla porta UDP (default 8004) e risponde alla sua porta (default 8005; 0 = quella da cui scrive). Per provare: geoworld demo-cigi."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& Args, UWorld* World)
+	{
+		UGeoCigiSubsystem* Cigi = GeoCigiConsole::Get(World);
+		if (!Cigi) { return; }
+		const UGeoEntitySettings* Settings = GetDefault<UGeoEntitySettings>();
+		const int32 Port = Args.Num() >= 1 ? FMath::Clamp(FCString::Atoi(*Args[0]), 1, 65535) : Settings->CigiPort;
+		const int32 ReplyPort = Args.Num() >= 2 ? FMath::Clamp(FCString::Atoi(*Args[1]), 0, 65535) : Settings->CigiReplyPort;
+		FString Error;
+		if (!Cigi->Listen(Port, ReplyPort, Error))
+		{
+			GeoEntitiesConsole::Report(FString::Printf(TEXT("CIGI: %s"), *Error), FColor::Red);
+			return;
+		}
+		GeoEntitiesConsole::Report(FString::Printf(TEXT("CIGI: in ascolto sulla porta %d. Un host di prova: Pipeline> geoworld demo-cigi (--ig <questo PC> se e' su un'altra macchina)"), Port));
+	}));
+
+// --- geo.Cigi.Stop ------------------------------------------------------------
+static FAutoConsoleCommandWithWorld GeoCigiStopCommand(
+	TEXT("geo.Cigi.Stop"),
+	TEXT("Smette di fare da IG CIGI: chiude la porta, toglie le entita' dell'host, libera la camera."),
+	FConsoleCommandWithWorldDelegate::CreateStatic([](UWorld* World)
+	{
+		UGeoCigiSubsystem* Cigi = GeoCigiConsole::Get(World);
+		if (!Cigi) { return; }
+		Cigi->Stop();
+		GeoEntitiesConsole::Report(TEXT("CIGI: fermo."));
+	}));
+
+// --- geo.Cigi.Status ----------------------------------------------------------
+static FAutoConsoleCommandWithWorld GeoCigiStatusCommand(
+	TEXT("geo.Cigi.Status"),
+	TEXT("CIGI: la porta, l'host, i frame, le risposte mandate, l'ambiente dell'host, le cose che non gestiamo."),
+	FConsoleCommandWithWorldDelegate::CreateStatic([](UWorld* World)
+	{
+		UGeoCigiSubsystem* Cigi = GeoCigiConsole::Get(World);
+		if (!Cigi) { return; }
+		for (const FString& Line : Cigi->Describe()) { GeoEntitiesConsole::Report(Line, FColor::White); }
+	}));
+
+// --- geo.Cigi.Views -----------------------------------------------------------
+static FAutoConsoleCommandWithWorld GeoCigiViewsCommand(
+	TEXT("geo.Cigi.Views"),
+	TEXT("CIGI: le viste dell'host (View Control e View Definition): entita', spostamento, angoli, campo."),
+	FConsoleCommandWithWorldDelegate::CreateStatic([](UWorld* World)
+	{
+		UGeoCigiSubsystem* Cigi = GeoCigiConsole::Get(World);
+		if (!Cigi) { return; }
+		for (const FString& Line : Cigi->DescribeViews()) { GeoEntitiesConsole::Report(Line, FColor::White); }
+	}));
+
+// --- geo.Cigi.Camera ----------------------------------------------------------
+static FAutoConsoleCommandWithWorldAndArgs GeoCigiCameraCommand(
+	TEXT("geo.Cigi.Camera"),
+	TEXT("geo.Cigi.Camera [0|1] [vista] - la camera del Play guarda dalla vista CIGI (default la 0, attaccata all'entita' che dice l'host). 0: la camera torna tua."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& Args, UWorld* World)
+	{
+		UGeoCigiSubsystem* Cigi = GeoCigiConsole::Get(World);
+		if (!Cigi) { return; }
+		const bool bOn = GeoCigiConsole::Switch(Args, 0, Cigi->DrivesCamera());
+		const int32 View = Args.Num() >= 2 ? FCString::Atoi(*Args[1]) : Cigi->GetCameraView();
+		Cigi->SetDriveCamera(bOn, View);
+		GeoEntitiesConsole::Report(bOn ? FString::Printf(TEXT("CIGI: la camera guarda dalla vista %d"), Cigi->GetCameraView()) : FString(TEXT("CIGI: la camera e' di nuovo tua")));
+	}));
+
+// --- geo.Cigi.HideEntity ------------------------------------------------------
+static FAutoConsoleCommandWithWorldAndArgs GeoCigiHideCommand(
+	TEXT("geo.Cigi.HideEntity"),
+	TEXT("geo.Cigi.HideEntity [0|1] - l'entita' a cui e' attaccata la vista non si disegna (di serie si': la camera e' in cabina). 0 per una vista esterna."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& Args, UWorld* World)
+	{
+		UGeoCigiSubsystem* Cigi = GeoCigiConsole::Get(World);
+		if (!Cigi) { return; }
+		Cigi->SetHideViewEntity(GeoCigiConsole::Switch(Args, 0, Cigi->HidesViewEntity()));
+		GeoEntitiesConsole::Report(Cigi->HidesViewEntity() ? TEXT("CIGI: l'entita' della vista e' nascosta") : TEXT("CIGI: l'entita' della vista si vede"));
+	}));
+
+// --- geo.Cigi.Environment -----------------------------------------------------
+static FAutoConsoleCommandWithWorldAndArgs GeoCigiEnvironmentCommand(
+	TEXT("geo.Cigi.Environment"),
+	TEXT("geo.Cigi.Environment [0|1] - il cielo e il meteo seguono l'host (Celestial Sphere, Atmosphere, Weather Control). 0: restano i nostri."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& Args, UWorld* World)
+	{
+		UGeoCigiSubsystem* Cigi = GeoCigiConsole::Get(World);
+		if (!Cigi) { return; }
+		Cigi->SetDriveEnvironment(GeoCigiConsole::Switch(Args, 0, Cigi->DrivesEnvironment()));
+		GeoEntitiesConsole::Report(Cigi->DrivesEnvironment() ? TEXT("CIGI: cielo e meteo dell'host") : TEXT("CIGI: cielo e meteo nostri"));
+	}));
+
+// --- geo.Cigi.LocalTime -------------------------------------------------------
+static FAutoConsoleCommandWithWorldAndArgs GeoCigiLocalTimeCommand(
+	TEXT("geo.Cigi.LocalTime"),
+	TEXT("geo.Cigi.LocalTime [0|1] - l'ora di Celestial Sphere e' locale (di serie no: UTC, come la ICD 3.3; alcuni host mandano quella locale)."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& Args, UWorld* World)
+	{
+		UGeoCigiSubsystem* Cigi = GeoCigiConsole::Get(World);
+		if (!Cigi) { return; }
+		Cigi->SetLocalTime(GeoCigiConsole::Switch(Args, 0, Cigi->UsesLocalTime()));
+		GeoEntitiesConsole::Report(Cigi->UsesLocalTime() ? TEXT("CIGI: l'ora dell'host e' locale") : TEXT("CIGI: l'ora dell'host e' UTC"));
+	}));
+
+// ============================================================================
 //  Il modulo: la riga del riquadro della posizione
 // ============================================================================
 
@@ -750,6 +878,9 @@ namespace GeoEntitiesHud
 		if (!State.IsEmpty()) { Lines.Emplace(TEXT("Entita'"), State); }
 		const FString Followed = Entities->DescribeFollowed();
 		if (!Followed.IsEmpty()) { Lines.Emplace(TEXT("Seguo"), Followed); }
+		const UGeoCigiSubsystem* Cigi = World->GetSubsystem<UGeoCigiSubsystem>();
+		const FString CigiState = Cigi ? Cigi->DescribeForHud() : FString();
+		if (!CigiState.IsEmpty()) { Lines.Emplace(TEXT("CIGI"), CigiState); }
 	}
 }
 

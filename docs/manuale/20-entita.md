@@ -418,9 +418,8 @@ volta per tutte, più `bListenOnStart`.
 
 ## 20.9 Che cosa manca
 
-- **CIGI**: il prossimo pezzo. L'host comanda, l'IG obbedisce: nessuna
-  estrapolazione, nessuna proprietà, il modello per indice. Il ground clamp
-  diventerà anche di **assetto** (l'auto che segue il pendio).
+- **CIGI**: fatto, nel capitolo 22. L'host comanda, l'IG obbedisce: il
+  modello per indice, le quote sul mare, le risposte sul terreno.
 - **DIS**: le PDU di stato, il timestamp con l'ora, gli algoritmi 1–9 (già
   pronti qui), le enumerazioni (la tabella c'è), e la direzione **di uscita**
   (pubblicare le entità nostre), con un'interfaccia sua, separata.

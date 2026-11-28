@@ -117,6 +117,13 @@ public:
 	bool IsListening() const { return Sources.Num() > 0; }
 	/** Una riga per sorgente: nome, stato, quante entita'. */
 	TArray<FString> DescribeSources() const;
+	/** Un numero nuovo per una sorgente fatta da fuori (CIGI, DIS): va nella chiave delle sue entita'. */
+	uint32 ReserveSourceId() { return NextSourceId++; }
+	/** Apre una sorgente fatta da fuori e la tiene con le altre (si ferma con StopAll o RemoveSource). */
+	bool AddSource(TUniquePtr<IGeoEntitySource> Source, FString& OutError);
+	/** Ferma una sorgente e toglie le sue entita'. False se non c'era. */
+	bool RemoveSource(uint32 SourceId);
+	bool HasSource(uint32 SourceId) const;
 
 	// --- Manopole ----------------------------------------------------------
 
@@ -263,12 +270,31 @@ public:
 	 */
 	bool GetEntityThermal(const FEntityKey& Key, TArray<FString>& OutZones, TArray<double>& OutTemperatureK, TArray<double>& OutEmissivity) const;
 
+	/** Dove e' disegnata un'entita' adesso, nel mondo (come il suo attore, anche se non ce l'ha). False se non c'e'. */
+	bool GetEntityWorldPose(const FEntityKey& Key, FVector& OutLocation, FQuat& OutRotation);
+	/** La posa in ECEF (corpo -> ECEF); la quota di chi e' appoggiato e' quella del terreno disegnato. */
+	bool GetEntityPoseEcef(const FEntityKey& Key, GeoWorld::Core::FEcef& OutPosition, GeoWorld::Entities::FQuatD& OutOrientation) const;
+	/** L'ondulazione del geoide (m) in un punto: quella del dataset dell'acqua, o quella di ripiego. */
+	double GetGeoidUndulation(double LatDeg, double LonDeg) { return UndulationAt(GeoWorld::Core::FGeodetic::FromDegrees(LatDeg, LonDeg, 0.0)); }
+
 	// --- Seguire -----------------------------------------------------------
 
 	/** Segue un'entita' (il nome, o il numero) con la camera del Play. False se non la trova. */
 	bool Follow(const FString& What, FString& OutDescription);
 	void StopFollowing() { bFollowing = false; }
 	bool IsFollowing() const { return bFollowing; }
+	/**
+	 * La camera ATTACCATA a un'entita', come una vista di CIGI: lo spostamento
+	 * negli assi del corpo (m: avanti, destra, giu'), gli angoli rispetto al
+	 * corpo (gradi: imbardata a destra, beccheggio in su, rollio a destra) e il
+	 * campo orizzontale (gradi; 0 non lo tocca). La mette questo subsystem
+	 * nello stesso frame, e con lo stesso tempo, dell'attore: in cabina non
+	 * trema. Sostituisce il Follow. bHideEntity: l'entita' non si disegna
+	 * (la camera e' dentro di lei).
+	 */
+	void AttachCamera(const FEntityKey& Key, const FVector& OffsetBodyM, const FRotator& RelativeDeg, double HorizontalFovDeg, bool bHideEntity);
+	void DetachCamera();
+	bool IsCameraAttached() const { return bCameraAttached; }
 
 	// --- Diagnostica -------------------------------------------------------
 
@@ -489,10 +515,16 @@ private:
 	UMaterialInterface* MaterialFor(GeoWorld::Entities::EForce Force, bool bFallback);
 	FString LabelText(const GeoWorld::Entities::FEntityRecord& Record, const FVisual& Visual) const;
 	double UndulationAt(const GeoWorld::Core::FGeodetic& Where);
+	/** Un'entita' che se ne va: l'attore e tutto quello che si ricordava di lei. */
+	void ForgetEntity(const FEntityKey& Key);
+	void UpdateAttachedCamera(double Now);
+	void ShowHiddenEntity();
 
 	TSharedPtr<FGeoEntityQueue, ESPMode::ThreadSafe> Queue;
 	TArray<TUniquePtr<IGeoEntitySource>> Sources;
 	uint32 NextSourceId = 1;
+	/** Le sorgenti tolte una per una: i loro aggiornamenti ancora in coda si scartano. */
+	TSet<uint32> RemovedSources;
 
 	GeoWorld::Entities::FEntityRegistry Registry;
 	GeoWorld::Entities::FModelTable Models;
@@ -583,6 +615,16 @@ private:
 	bool bFollowing = false;
 	FEntityKey FollowedKey;
 	FString FollowedLabel;
+
+	bool bCameraAttached = false;
+	FEntityKey CameraKey;
+	FVector CameraOffsetM = FVector::ZeroVector;
+	FRotator CameraRelative = FRotator::ZeroRotator;
+	double CameraFovDeg = 0.0;
+	bool bCameraHidesEntity = false;
+	/** L'entita' nascosta perche' la camera ci sta dentro (da rimostrare). */
+	bool bEntityHidden = false;
+	FEntityKey HiddenKey;
 
 	FDelegateHandle GameDrawHandle;
 	FDelegateHandle EditorDrawHandle;
