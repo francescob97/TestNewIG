@@ -237,8 +237,12 @@ dell'attore e della camera con la stessa chiamata e lo stesso tempo.
 la camera, e CIGI non se la riprende finché non glielo si dice
 (`geo.Cigi.Camera 1`).
 
-Una vista sola guida la camera: le viste multiple sono il prossimo lavoro, e
-partiranno da qui (le viste CIGI sono già tutte ricordate).
+Una vista sola guida la camera. Le altre viste dell'host si aprono in
+finestre loro con `geo.Cigi.ViewWindows 1` (o l'impostazione *Cigi View
+Windows*): una SceneCapture per vista, `CIGI<n>`, attaccata alla sua entità con
+la stessa formula della camera (`GetEntityViewPose`), con il campo di View
+Definition (anche fuori asse) e lo specchio di *Mirror Mode*; il terreno le
+vede tutte. Vedi `docs/viste-design.md`, sezione 6.
 
 ## 9. Le domande e le risposte
 
@@ -274,8 +278,9 @@ contano e si scartano); un datagramma per frame.
 
 ## 10. Che cosa manca
 
-* **le viste multiple** (più camere, una per vista CIGI, e nDisplay): il
-  prossimo lavoro;
+* le viste su **più macchine** (un canale per macchina, nDisplay): con le
+  istanze sincronizzate; su una macchina sola le viste in più ci sono
+  (`geo.Cigi.ViewWindows`, `docs/viste-design.md`);
 * Collision Volume e la sua notifica (le collisioni fra entità ci sono, M5:
   manca solo il pacchetto); Position Request/Response; Environmental
   Conditions Request/Response; Event Notification;

@@ -3,6 +3,7 @@
 #include "GeoCoreModule.h"
 #include "GeoEntitySettings.h"
 #include "GeoEntitySubsystem.h"
+#include "GeoViewsSubsystem.h"
 #include "Geo/Ellipsoid.h"
 #include "Sky/Astronomy.h"
 #include "Sky/GeoSkySubsystem.h"
@@ -27,6 +28,8 @@ namespace
 	constexpr double CigiShowerCellKm = 8.0;
 	/** Quante cose non gestite tenere per geo.Cigi.Status. */
 	constexpr int32 CigiRecentNotes = 8;
+	/** Il proprietario delle finestre delle viste di CIGI in UGeoViewsSubsystem. */
+	const TCHAR* const CigiViewOwner = TEXT("CIGI");
 
 	Weather::EPrecipitationKind CigiPrecipitationKind(uint8_t Layer)
 	{
@@ -67,6 +70,7 @@ void UGeoCigiSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	bDriveCamera = Settings->bCigiDrivesCamera;
 	bDriveEnvironment = Settings->bCigiDrivesEnvironment;
 	bLocalTime = Settings->bCigiLocalTime;
+	bViewWindows = Settings->bCigiViewWindows;
 	const UWorld* World = GetWorld();
 	if (Settings->bCigiListenOnStart && World && World->IsGameWorld())
 	{
@@ -127,6 +131,7 @@ void UGeoCigiSubsystem::Stop()
 		if (bCameraAttachedByUs) { Entities->DetachCamera(); }
 	}
 	bCameraAttachedByUs = false;
+	CloseViewWindows();
 	if (Link.IsValid()) { Link->CloseSocket(); }
 	Link.Reset();
 }
@@ -174,6 +179,7 @@ void UGeoCigiSubsystem::Tick(float /*DeltaTime*/)
 	while (Link->Frames.Dequeue(Frame)) { ApplyFrame(Frame); }
 	if (bDriveEnvironment) { ApplyEnvironment(); }
 	UpdateCamera(*Entities);
+	UpdateViewWindows(*Entities);
 	Reply(*Entities, FPlatformTime::Seconds());
 }
 
@@ -287,6 +293,81 @@ void UGeoCigiSubsystem::UpdateCamera(UGeoEntitySubsystem& Entities)
 	Entities.AttachCamera(Key, FVector(View.Offset[0], View.Offset[1], View.Offset[2]), FRotator(View.Pitch, View.Yaw, View.Roll),
 		View.bDefined ? View.HorizontalFov() : 0.0, bHideViewEntity);
 	bCameraAttachedByUs = true;
+}
+
+void UGeoCigiSubsystem::UpdateViewWindows(UGeoEntitySubsystem& Entities)
+{
+	if (!bViewWindows)
+	{
+		CloseViewWindows();
+		return;
+	}
+	UWorld* World = GetWorld();
+	UGeoViewsSubsystem* ViewWindows = World ? World->GetSubsystem<UGeoViewsSubsystem>() : nullptr;
+	if (!ViewWindows) { return; }
+	const FString Owner = CigiViewOwner;
+	TSet<FName> Wanted;
+	for (const auto& Pair : Views)
+	{
+		const Cigi::FView& View = Pair.second;
+		// La vista della camera la mostra gia' la finestra principale.
+		if (bDriveCamera && static_cast<int32>(View.View) == CameraView) { continue; }
+		const FName Name(*FString::Printf(TEXT("CIGI%d"), static_cast<int32>(View.View)));
+		Wanted.Add(Name);
+
+		// Il campo di View Definition (o quello di serie, 60 x 40, se l'host non l'ha mandato);
+		// i pixel quadrati, 1280 di larghezza.
+		GeoWorld::Views::FChannel Channel;
+		Channel.Frustum.Left = View.Left;
+		Channel.Frustum.Right = View.Right;
+		Channel.Frustum.Bottom = View.Bottom;
+		Channel.Frustum.Top = View.Top;
+		const double TanWidth = FMath::Tan(FMath::DegreesToRadians(View.Right)) - FMath::Tan(FMath::DegreesToRadians(View.Left));
+		const double TanHeight = FMath::Tan(FMath::DegreesToRadians(View.Top)) - FMath::Tan(FMath::DegreesToRadians(View.Bottom));
+		Channel.Width = 1280;
+		Channel.Height = FMath::Clamp(static_cast<int32>(FMath::RoundToDouble(1280.0 * TanHeight / FMath::Max(TanWidth, 1e-3))), 64, 4096);
+		// Mirror Mode: 1 orizzontale, 2 verticale, 3 tutti e due.
+		Channel.bMirror = (View.Mirror & 1) != 0;
+
+		if (!ViewWindows->HasView(Name))
+		{
+			// Una finestra chiusa dall'utente resta chiusa: la vista c'e' ancora, e non si rifa'.
+			if (!ViewWindows->AddView(Name, Channel, EGeoViewMount::Mondo, true, Owner)) { continue; }
+		}
+		else
+		{
+			ViewWindows->SetViewChannel(Name, Channel);
+		}
+		ViewWindows->SetViewMirror(Name, (View.Mirror & 1) != 0, (View.Mirror & 2) != 0);
+
+		// La posa: la stessa formula della camera (AttachCamera), dall'entita' della vista.
+		FVector Location;
+		FQuat Rotation;
+		const GeoWorld::Entities::FEntityKey Key{ SourceId, View.Entity };
+		if (Entities.GetEntityViewPose(Key, FVector(View.Offset[0], View.Offset[1], View.Offset[2]), FRotator(View.Pitch, View.Yaw, View.Roll),
+			Location, Rotation))
+		{
+			ViewWindows->SetViewWorldPose(Name, Location, Rotation);
+		}
+		bViewWindowsOpen = true;
+	}
+	// Le viste che l'host non ha piu' (o che ora sono la camera) si tolgono.
+	for (const FName& Name : ViewWindows->GetViewNames(Owner))
+	{
+		if (!Wanted.Contains(Name)) { ViewWindows->RemoveView(Name); }
+	}
+}
+
+void UGeoCigiSubsystem::CloseViewWindows()
+{
+	if (!bViewWindowsOpen) { return; }
+	bViewWindowsOpen = false;
+	UWorld* World = GetWorld();
+	if (UGeoViewsSubsystem* ViewWindows = World ? World->GetSubsystem<UGeoViewsSubsystem>() : nullptr)
+	{
+		const FString Owner = CigiViewOwner;
+		ViewWindows->RemoveViews(&Owner);
+	}
 }
 
 Cigi::FWorld UGeoCigiSubsystem::MakeWorld(UGeoEntitySubsystem& Entities) const
@@ -430,8 +511,10 @@ TArray<FString> UGeoCigiSubsystem::DescribeViews() const
 	for (const auto& Pair : Views)
 	{
 		const Cigi::FView& V = Pair.second;
+		const bool bCamera = static_cast<int32>(V.View) == CameraView && bDriveCamera;
 		Lines.Add(FString::Printf(TEXT("vista %d (gruppo %d)%s: entita' %d, spostamento %.2f %.2f %.2f m, imbardata %.1f beccheggio %.1f rollio %.1f; %s"),
-			static_cast<int32>(V.View), static_cast<int32>(V.Group), static_cast<int32>(V.View) == CameraView && bDriveCamera ? TEXT(" [camera]") : TEXT(""),
+			static_cast<int32>(V.View), static_cast<int32>(V.Group),
+			bCamera ? TEXT(" [camera]") : (bViewWindows ? *FString::Printf(TEXT(" [finestra CIGI%d]"), static_cast<int32>(V.View)) : TEXT("")),
 			static_cast<int32>(V.Entity),
 			V.Offset[0], V.Offset[1], V.Offset[2], V.Yaw, V.Pitch, V.Roll,
 			V.bDefined ? *FString::Printf(TEXT("campo %.1f x %.1f gradi, piani %.2f-%.0f m"), V.HorizontalFov(), V.VerticalFov(), V.Near, V.Far)

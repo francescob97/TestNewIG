@@ -62,8 +62,12 @@ PURE_DIRECTORIES = [
     ("GeoTiles", "Tiles"),
     ("GeoRender", "Quadtree"),
     ("GeoRender", "Mesh"),
+    ("GeoRender", "Views"),
     ("GeoEntities", "Entities"),
     ("GeoEntities", "Models"),
+    ("GeoEntities", "Cigi"),
+    ("GeoEntities", "Dis"),
+    ("GeoEntities", "Hla"),
 ]
 
 TOKEN = re.compile(r'\b([A-Za-z_][A-Za-z0-9_]*)\b')

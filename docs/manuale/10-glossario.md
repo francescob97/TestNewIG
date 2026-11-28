@@ -72,6 +72,8 @@ lato. Serve perché una strada larga lungo il bordo compaia anche nella tile acc
 **Build unity** — Unreal compila più `.cpp` dello stesso modulo come un file solo,
 per fare prima. Fa scontrare le funzioni omonime nei namespace anonimi. (1)
 
+**Canale** — una vista di un simulatore con il suo punto di vista girato e il suo frustum: tre o cinque canali affiancati (un proiettore o un monitor ciascuno) fanno 180 gradi o più, e ai bordi devono combaciare. (25)
+
 **Candela** — l'unita' dell'intensita' di una luce in una direzione: una lampada da I candele illumina con I / d² lux una superficie a d metri. Le luci vere dei lampioni sono in candele. (19)
 
 **Capsula** — un segmento con un raggio: tutti i punti a distanza minore del raggio dal segmento. Una forma di collisione comoda per canne, pali, fusoliere; lunga zero è una sfera. (21)
@@ -220,6 +222,8 @@ del LOD. Soglia di default: 8 pixel (era 4: vedi `docs/prova-torino-2.md`). (5)
 Nel progetto è sempre NEU. (2, 6)
 
 **Frustum** — la piramide tronca che la camera vede. (5)
+
+**Frustum fuori asse** — un frustum che vede più da una parte che dall'altra (da −10 a +50 gradi): non è una camera girata ma una proiezione con il centro spostato, a metà delle tangenti degli angoli. Lo usano i canali dei cupolini e CIGI View Definition. (25)
 
 **Game thread** — il thread principale di Unreal, dove girano tutti i `Tick`. Non
 va mai bloccato. (1)
@@ -470,6 +474,8 @@ quote) o un'area (i pixel). Decide se il bordo è condiviso. (3, 7)
 
 **Riscaldamento** — dopo un salto, qualche decimo di secondo in cui si costruiscono più mesh per frame (24 invece di 4): il frame rallenta, il terreno arriva tutto insieme. (11)
 
+**SceneCapture** — un componente di Unreal (`USceneCaptureComponent2D`) che disegna la scena da un altro punto di vista in una texture (*render target*); ogni vista in più di GeoWorld è una SceneCapture. Ridisegna tutto: costa come una vista intera. (25)
+
 **Seqlock** — un modo di leggere senza lock quello che un altro scrive: chi scrive porta una sequenza a un numero dispari prima e al pari dopo; chi legge la controlla prima e dopo la copia, e riprova se era dispari o è cambiata. (20)
 
 **Salute (di una parte)** — da 1 (integra) a 0 (distrutta): un urto di energia E le toglie E diviso la robustezza (i joule che servono per distruggerla). Il livello di danno dell'entità viene dalla salute delle sue parti. (21)
@@ -615,6 +621,8 @@ il primo comando da provare quando non si vede niente. (6)
 
 **World Position Offset** (WPO) — l'uscita di un materiale che sposta ogni vertice, calcolata dalla scheda video a ogni frame. Le onde e le particelle della pioggia si muovono così, senza che la CPU tocchi la mesh. (13, 15)
 
+**Z invertita** (*reversed Z*) — la profondità di Unreal: 1 al piano vicino, verso 0 lontano (all'infinito). I `float` sono più fitti vicino allo zero, così la precisione va alle cose lontane. (25)
+
 **Zero termico** — la quota dove l'aria è a 0 °C. Con 15 °C al mare e 6,5 °C in meno ogni chilometro, a 2.308 m. (15)
 
 ---
@@ -689,7 +697,7 @@ il primo comando da provare quando non si vede niente. (6)
 | `GeoRender.Build.cs` | `GeometryFramework`, `GeometryCore` |
 | `Public/Quadtree/QuadtreeTypes.h` | vista, selezione, statistiche |
 | `Public/Quadtree/Culling.h` | volume, frustum, margine, orizzonte (sfera e rettangolo) |
-| `Public/Quadtree/TileSelector.h` | errore su schermo, attraversamento |
+| `Public/Quadtree/TileSelector.h` | errore su schermo, attraversamento; `SelectTilesMulti` per più viste |
 | `Public/Quadtree/Residency.h` | insieme ideale, previsione del moto, piano di residenza |
 | `Public/Mesh/TileMesh.h` | da quote a mesh, gonne |
 | `Public/Imagery/ImageryMapping.h` | il ritaglio dell'immagine |
@@ -720,6 +728,8 @@ il primo comando da provare quando non si vede niente. (6)
 | `Public/Roads/StreetLights.h`, `StreetLightShader.inl` | i lampioni (puro): quali strade, dove, quando si accendono, le forme; lo shader dei punti luce e del vetro (HLSL e C++) |
 | `Public/Roads/GeoStreetLightsSubsystem.h` | i lampioni in Unreal: celle, punti luce, pali, luci vere |
 | `Public/GeoPositionHudSubsystem.h` | le stampe della posizione |
+| `Public/Views/ViewChannels.h` | più viste (puro): il frustum fuori asse, la proiezione di Unreal, i canali affiancati, lo specchietto, la vista di un canale per la selezione |
+| `Public/GeoViewsSubsystem.h` | le viste in più in Unreal: SceneCapture, finestre, i tre modi, l'esposizione; comandi `geo.Views.*` |
 | `Private/GeoRenderModule.cpp` | comandi `geo.Lod.*`, `geo.Terrain.*`, `geo.Imagery.*`, `geo.Roads.*`, `geo.Lights.*`, `geo.Water.*`, `geo.Weather.*`, `geo.Hud`, `geo.Fly*` |
 | `Private/**/*.cpp` | le implementazioni |
 

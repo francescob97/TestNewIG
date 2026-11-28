@@ -829,6 +829,20 @@ static FAutoConsoleCommandWithWorldAndArgs GeoCigiCameraCommand(
 		GeoEntitiesConsole::Report(bOn ? FString::Printf(TEXT("CIGI: la camera guarda dalla vista %d"), Cigi->GetCameraView()) : FString(TEXT("CIGI: la camera e' di nuovo tua")));
 	}));
 
+// --- geo.Cigi.ViewWindows -----------------------------------------------------
+static FAutoConsoleCommandWithWorldAndArgs GeoCigiViewWindowsCommand(
+	TEXT("geo.Cigi.ViewWindows"),
+	TEXT("geo.Cigi.ViewWindows [0|1] - le viste dell'host diverse da quella della camera si aprono in finestre loro (CIGI<n>, geo.Views.List). 0: si chiudono."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& Args, UWorld* World)
+	{
+		UGeoCigiSubsystem* Cigi = GeoCigiConsole::Get(World);
+		if (!Cigi) { return; }
+		Cigi->SetViewWindows(GeoCigiConsole::Switch(Args, 0, Cigi->OpensViewWindows()));
+		GeoEntitiesConsole::Report(Cigi->OpensViewWindows()
+			? FString(TEXT("CIGI: ogni vista dell'host (tranne quella della camera) in una finestra sua; ognuna ridisegna la scena"))
+			: FString(TEXT("CIGI: le finestre delle viste si chiudono")));
+	}));
+
 // --- geo.Cigi.HideEntity ------------------------------------------------------
 static FAutoConsoleCommandWithWorldAndArgs GeoCigiHideCommand(
 	TEXT("geo.Cigi.HideEntity"),

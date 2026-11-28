@@ -51,6 +51,10 @@ PURE_DIRS=(
 	"$SRC/GeoRender/Public/Imagery/ImageryMapping.h"
 	"$SRC/GeoEntities/Public/Entities"
 	"$SRC/GeoEntities/Public/Models"
+	"$SRC/GeoEntities/Public/Cigi"
+	"$SRC/GeoEntities/Public/Dis"
+	"$SRC/GeoEntities/Public/Hla"
+	"$SRC/GeoRender/Public/Views"
 )
 PURE_VIOLATIONS=$(grep -rn -E '#include[[:space:]]*"(CoreMinimal|Engine/|UObject/|Components/|GameFramework/|Misc/|HAL/|Containers/|Math/|Modules/|Subsystems/)' \
 	"${PURE_DIRS[@]}" 2>/dev/null || true)
@@ -60,7 +64,7 @@ if [ -n "$PURE_VIOLATIONS" ]; then
 	echo "$PURE_VIOLATIONS" | sed 's/^/    /'
 	FAILURES=$((FAILURES + 1))
 else
-	echo "  ok - nessun include di Unreal negli strati puri (GeoCore, GeoTiles, Quadtree, Mesh, ImageryMapping, Entities, Models)"
+	echo "  ok - nessun include di Unreal negli strati puri (GeoCore, GeoTiles, Quadtree, Mesh, ImageryMapping, Views, Entities, Models, Cigi, Dis, Hla)"
 fi
 
 echo

@@ -311,3 +311,14 @@ else()
 	target_compile_options(geohla_tests PRIVATE -Wall -Wextra -Werror=shadow -O2)
 endif()
 add_test(NAME geohla COMMAND geohla_tests)
+
+# Viste multiple: le proiezioni fuori asse, i canali, la selezione che vede tutte le viste.
+add_executable(geoviews_tests geoviews_main.cpp)
+target_include_directories(geoviews_tests PRIVATE
+	${GEORENDER_DIR}/Public ${GEOTILES_DIR}/Public ${GEOCORE_DIR}/Public)
+if (MSVC)
+	target_compile_options(geoviews_tests PRIVATE /W4)
+else()
+	target_compile_options(geoviews_tests PRIVATE -Wall -Wextra -Werror=shadow -O2)
+endif()
+add_test(NAME geoviews COMMAND geoviews_tests)

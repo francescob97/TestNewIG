@@ -212,6 +212,10 @@ camera lì".
 
 E l'entità della vista **non si disegna**: la camera è dentro di lei.
 
+Le altre viste dell'host (l'istruttore, un'altra entità) non toccano la
+camera: con `geo.Cigi.ViewWindows 1` ognuna si apre in una finestra sua, con
+la stessa formula della camera (capitolo 25).
+
 ---
 
 ## 22.7 Le domande
@@ -284,7 +288,9 @@ cabina dell'entità 0. `geo.Cigi.Status` dice tutto il resto.
 
 ## 22.10 Che cosa manca
 
-- le **viste multiple**: più camere, una per vista CIGI (dopo DIS e HLA);
+- le viste su **più macchine** (una per canale): con le istanze
+  sincronizzate. Su una macchina sola, `geo.Cigi.ViewWindows 1` apre una
+  finestra per ogni altra vista dell'host (capitolo 25);
 - alcuni pacchetti: Collision Volume, Position Request, Environmental
   Conditions, i sensori, le traiettorie, la simbologia;
 - il meteo regionale, il mare e il terreno dell'host, sabbia e polvere;

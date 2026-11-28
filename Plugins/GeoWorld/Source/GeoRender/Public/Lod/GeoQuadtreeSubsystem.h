@@ -10,6 +10,8 @@
 #include "Quadtree/Residency.h"
 #include "Quadtree/TileSelector.h"
 
+#include <vector>
+
 #include "GeoQuadtreeSubsystem.generated.h"
 
 class UGeoTileStreamingSubsystem;
@@ -31,6 +33,8 @@ struct FGeoQuadtreeStats
 	UPROPERTY() float ErrorePeggiorePx = 0.0f;
 	UPROPERTY() float SogliaErrorePx = 4.0f;
 	UPROPERTY() float TempoSelezioneMs = 0.0f;
+	/** Quante viste ha visto la selezione: la principale piu' quelle di UGeoViewsSubsystem. */
+	UPROPERTY() int32 Viste = 1;
 
 	// --- Residenza (vedi Quadtree/Residency.h) ---------------------------
 	UPROPERTY() bool VistaIndipendente = true;
@@ -183,6 +187,20 @@ public:
 	}
 	void ClearRenderReadiness() { RenderReadiness = nullptr; }
 
+	// --- Piu' viste (docs/viste-design.md) -----------------------------------
+	//
+	// La selezione vede la vista principale e, se qualcuno le registra, le
+	// ALTRE: i canali laterali, lo specchietto, le viste di CIGI. Una tile e'
+	// scartata solo se nessuna vista la vede, e prende il dettaglio che chiede
+	// la piu' esigente (SelectTilesMulti). Chi possiede le viste
+	// (UGeoViewsSubsystem) registra una funzione: a ogni selezione riceve la
+	// vista principale (il modello: soglia, margini, isteresi) e AGGIUNGE le
+	// sue in coda. Il piano di residenza resta della vista principale.
+	using FExtraViewsProvider = TFunction<void(const GeoWorld::Quadtree::FViewParameters& /*Main*/,
+		std::vector<GeoWorld::Quadtree::FViewParameters>& /*InOutViews*/)>;
+	void SetExtraViewsProvider(FExtraViewsProvider InProvider) { ExtraViewsProvider = MoveTemp(InProvider); }
+	void ClearExtraViewsProvider() { ExtraViewsProvider = nullptr; }
+
 private:
 	bool BuildViewParameters(GeoWorld::Quadtree::FViewParameters& OutView);
 	void UpdateResidency(const GeoWorld::Quadtree::FViewParameters& View);
@@ -194,6 +212,9 @@ private:
 
 	TArray<GeoWorld::Quadtree::FSelectedTile> SelectedTiles;
 	GeoWorld::Quadtree::FSelectionResult Result;
+	FExtraViewsProvider ExtraViewsProvider;
+	/** Le viste dell'ultima selezione (la principale per prima): tenute per non riallocare a ogni frame. */
+	std::vector<GeoWorld::Quadtree::FViewParameters> SelectionViews;
 	FGeoQuadtreeStats Stats;
 
 	/**

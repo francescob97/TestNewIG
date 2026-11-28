@@ -59,6 +59,13 @@ public:
 	/** L'entita' a cui e' attaccata la camera non si disegna (la camera e' dentro di lei). */
 	void SetHideViewEntity(bool bInHide) { bHideViewEntity = bInHide; }
 	bool HidesViewEntity() const { return bHideViewEntity; }
+	/**
+	 * Le viste dell'host diverse da quella della camera si aprono in finestre
+	 * loro (UGeoViewsSubsystem, chiamate "CIGI<n>"), attaccate alle loro
+	 * entita' e con il loro campo. Spento: le finestre si chiudono.
+	 */
+	void SetViewWindows(bool bInEnabled) { bViewWindows = bInEnabled; }
+	bool OpensViewWindows() const { return bViewWindows; }
 	/** Il cielo e il meteo seguono l'host. */
 	void SetDriveEnvironment(bool bInDrive);
 	bool DrivesEnvironment() const { return bDriveEnvironment; }
@@ -77,6 +84,8 @@ private:
 	void ApplyFrame(const FGeoCigiFrame& Frame);
 	void ApplyEnvironment();
 	void UpdateCamera(UGeoEntitySubsystem& Entities);
+	void UpdateViewWindows(UGeoEntitySubsystem& Entities);
+	void CloseViewWindows();
 	void Reply(UGeoEntitySubsystem& Entities, double Now);
 	GeoWorld::Cigi::FWorld MakeWorld(UGeoEntitySubsystem& Entities) const;
 	void Note(const FString& Text);
@@ -107,6 +116,9 @@ private:
 	int32 CameraView = 0;
 	bool bHideViewEntity = true;
 	bool bCameraAttachedByUs = false;
+	bool bViewWindows = false;
+	/** Ci sono finestre di CIGI aperte (da chiudere quando si spegne o ci si ferma). */
+	bool bViewWindowsOpen = false;
 	bool bDriveEnvironment = true;
 	bool bLocalTime = false;
 	double DefaultStarBrightness = -1.0;

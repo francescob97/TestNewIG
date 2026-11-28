@@ -298,6 +298,14 @@ public:
 	void DetachCamera();
 	bool IsCameraAttached() const { return bCameraAttached; }
 
+	/**
+	 * Dove sta e come guarda una vista attaccata a un'entita', con la formula
+	 * di AttachCamera (scostamento negli assi del corpo, angoli rispetto al
+	 * corpo), nella posizione disegnata adesso. Per le viste in piu' (le viste
+	 * di CIGI diverse dalla camera: UGeoViewsSubsystem).
+	 */
+	bool GetEntityViewPose(const FEntityKey& Key, const FVector& OffsetBodyM, const FRotator& RelativeDeg, FVector& OutLocation, FQuat& OutRotation);
+
 	// --- Diagnostica -------------------------------------------------------
 
 	FGeoEntityStats GetStats() const { return Stats; }

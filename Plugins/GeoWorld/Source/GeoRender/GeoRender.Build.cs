@@ -31,5 +31,9 @@ public class GeoRender : ModuleRules
 		// runtime: FMeshDescription (MeshDescription) con gli attributi delle
 		// static mesh (StaticMeshDescription), poi BuildFromMeshDescriptions.
 		PrivateDependencyModuleNames.AddRange(new string[] { "MeshDescription", "StaticMeshDescription" });
+
+		// Le viste in piu' (GeoViewsSubsystem) si mostrano in finestre di
+		// Slate: SWindow e SImage (Slate), il pennello (SlateCore).
+		PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore" });
 	}
 }

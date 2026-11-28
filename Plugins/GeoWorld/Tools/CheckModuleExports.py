@@ -43,8 +43,12 @@ PURE_DIRECTORIES = [
     ("GeoTiles", "Tiles"),
     ("GeoRender", "Quadtree"),
     ("GeoRender", "Mesh"),
+    ("GeoRender", "Views"),
     ("GeoEntities", "Entities"),
     ("GeoEntities", "Models"),
+    ("GeoEntities", "Cigi"),
+    ("GeoEntities", "Dis"),
+    ("GeoEntities", "Hla"),
 ]
 
 # Header puri che vivono in una cartella condivisa con codice Unreal: si

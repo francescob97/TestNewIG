@@ -4,7 +4,7 @@
 > Non modificarlo a mano: i controlli statici (`CheckSourceDiscipline.sh`, regola 7)
 > dicono quando e' indietro. In Unreal lo stesso elenco lo da' `geo.Help`.
 
-**207 comandi** in 17 gruppi.
+**219 comandi** in 18 gruppi.
 
 ## Come si usano
 
@@ -55,11 +55,12 @@
 - [Gli edifici](#gli-edifici) — `geo.Buildings.*`, 9 comandi
 - [Il cielo](#il-cielo) — `geo.Sky.*`, 18 comandi
 - [La camera di volo](#la-camera-di-volo) — `geo.Fly.*`, 2 comandi
-- [Cigi](#cigi) — `geo.Cigi.*`, 8 comandi
+- [Cigi](#cigi) — `geo.Cigi.*`, 9 comandi
 - [Dis](#dis) — `geo.Dis.*`, 7 comandi
 - [Entities](#entities) — `geo.Entities.*`, 32 comandi
 - [Hla](#hla) — `geo.Hla.*`, 4 comandi
 - [Lights](#lights) — `geo.Lights.*`, 11 comandi
+- [Views](#views) — `geo.Views.*`, 11 comandi
 
 ## Generale
 
@@ -299,6 +300,7 @@ Solo in Play: velocita' proporzionale alla quota.
 | `geo.Cigi.Status` | CIGI: la porta, l'host, i frame, le risposte mandate, l'ambiente dell'host, le cose che non gestiamo. |
 | `geo.Cigi.Views` | CIGI: le viste dell'host (View Control e View Definition): entita', spostamento, angoli, campo. |
 | `geo.Cigi.Camera [0\|1] [vista]` | la camera del Play guarda dalla vista CIGI (default la 0, attaccata all'entita' che dice l'host). 0: la camera torna tua. |
+| `geo.Cigi.ViewWindows [0\|1]` | le viste dell'host diverse da quella della camera si aprono in finestre loro (CIGI&lt;n&gt;, geo.Views.List). 0: si chiudono. |
 | `geo.Cigi.HideEntity [0\|1]` | l'entita' a cui e' attaccata la vista non si disegna (di serie si': la camera e' in cabina). 0 per una vista esterna. |
 | `geo.Cigi.Environment [0\|1]` | il cielo e il meteo seguono l'host (Celestial Sphere, Atmosphere, Weather Control). 0: restano i nostri. |
 | `geo.Cigi.LocalTime [0\|1]` | l'ora di Celestial Sphere e' locale (di serie no: UTC, come la ICD 3.3; alcuni host mandano quella locale). |
@@ -377,6 +379,22 @@ Solo in Play: velocita' proporzionale alla quota.
 | `geo.Lights.Stats` | I lampioni: accesi o spenti, quanti, la luce che c'e'. |
 | `geo.Lights.Demo [HH:MM]` | porta il cielo alla sera (default 22:00), ferma l'orologio, accende i lampioni e l'overlay. Serve il dataset delle strade. |
 
+## Views
+
+| Comando | Cosa fa |
+|---|---|
+| `geo.Views.List` | le viste in piu': dove stanno, il campo, i pixel, la finestra. |
+| `geo.Views.Add <nome> <imbardata> [beccheggio] [rollio] [campo=60] [larghezza=1280] [altezza=720]` | una vista che segue la camera, girata, in una finestra. |
+| `geo.Views.OffAxis <nome> <imbardata> <beccheggio> <rollio> <sinistra> <destra> <basso> <alto> [larghezza] [altezza]` | un frustum fuori asse (gradi, sinistra e basso negativi). |
+| `geo.Views.Channels <quanti> <campo totale> <campo verticale> [larghezza=1280] [altezza=720]` | canali affiancati (Canale1, Canale2...), ognuno in una finestra. |
+| `geo.Views.Mirror [campo=40] [larghezza=800] [altezza=200]` | lo specchietto retrovisore: guarda dietro, immagine girata. |
+| `geo.Views.Window <nome> [x y larghezza altezza] [senza bordi 0\|1]` | apre (o riapre) e mette la finestra di una vista; senza bordi per un proiettore. |
+| `geo.Views.Pose <nome> <lat> <lon> <quota m> [rotta] [beccheggio] [rollio]` | la vista smette di seguire la camera e guarda da un punto fisso. |
+| `geo.Views.Eye <nome>` | la vista torna a seguire la camera. |
+| `geo.Views.Remove <nome\|tutte>` | toglie una vista (o tutte), con la sua finestra. |
+| `geo.Views.Lod <0\|1> [nome]` | le viste in piu' (o una sola) entrano nella scelta delle tile del terreno. |
+| `geo.Views.Exposure <EV100\|auto>` | un'esposizione fissa per tutte le viste (i canali affiancati non saltano di luce ai bordi), o automatica. |
+
 ## Comandi del motore utili
 
 Non sono di GeoWorld, ma la documentazione li usa spesso.
@@ -396,9 +414,10 @@ Non sono di GeoWorld, ma la documentazione li usa spesso.
 | File | Comandi |
 |---|---|
 | `Plugins/GeoWorld/Source/GeoCore/Private/GeoCoreModule.cpp` | 10 |
-| `Plugins/GeoWorld/Source/GeoEntities/Private/GeoEntitiesModule.cpp` | 47 |
+| `Plugins/GeoWorld/Source/GeoEntities/Private/GeoEntitiesModule.cpp` | 48 |
 | `Plugins/GeoWorld/Source/GeoHla/Private/GeoHlaModule.cpp` | 4 |
 | `Plugins/GeoWorld/Source/GeoRender/Private/GeoRenderModule.cpp` | 134 |
+| `Plugins/GeoWorld/Source/GeoRender/Private/GeoViewsSubsystem.cpp` | 11 |
 | `Plugins/GeoWorld/Source/GeoTiles/Private/GeoTilesModule.cpp` | 10 |
 | `Plugins/GeoWorld/Source/GeoWorldEditor/Private/GeoTerrainMaterialFactory.cpp` | 1 |
 | `Plugins/GeoWorld/Source/GeoWorldEditor/Private/GeoVegetationModelFactory.cpp` | 1 |

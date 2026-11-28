@@ -180,6 +180,20 @@ namespace
 		const FModelMatch Match = BuiltIns.Find(Kind);
 		return Match.Rule ? Match.Rule->Model.Parts : Shapes::Box(3.0, 3.0, 3.0);
 	}
+
+	/**
+	 * Una vista attaccata a un'entita': lo scostamento negli assi del corpo
+	 * (avanti, destra, GIU') passa in quelli dell'attore (avanti, destra,
+	 * ALTO: z cambia segno); imbardata a destra, beccheggio in su, rollio a
+	 * destra hanno in Unreal gli stessi segni.
+	 */
+	void EntityViewPose(const FVector& EntityLocation, const FQuat& EntityRotation, const FVector& OffsetBodyM, const FRotator& RelativeDeg,
+		FVector& OutLocation, FQuat& OutRotation)
+	{
+		const FVector OffsetActor(OffsetBodyM.X, OffsetBodyM.Y, -OffsetBodyM.Z);
+		OutLocation = EntityLocation + EntityRotation.RotateVector(OffsetActor * Units::MetersToUu);
+		OutRotation = EntityRotation * RelativeDeg.Quaternion();
+	}
 }
 
 // ============================================================================
@@ -1031,6 +1045,16 @@ void UGeoEntitySubsystem::AttachCamera(const FEntityKey& Key, const FVector& Off
 	bCameraHidesEntity = bHideEntity;
 }
 
+bool UGeoEntitySubsystem::GetEntityViewPose(const FEntityKey& Key, const FVector& OffsetBodyM, const FRotator& RelativeDeg, FVector& OutLocation,
+	FQuat& OutRotation)
+{
+	FVector Location;
+	FQuat Rotation;
+	if (!GetEntityWorldPose(Key, Location, Rotation)) { return false; }
+	EntityViewPose(Location, Rotation, OffsetBodyM, RelativeDeg, OutLocation, OutRotation);
+	return true;
+}
+
 void UGeoEntitySubsystem::DetachCamera()
 {
 	bCameraAttached = false;
@@ -1059,11 +1083,11 @@ void UGeoEntitySubsystem::UpdateAttachedCamera(double Now)
 	FQuat Rotation;
 	Core::FGeodetic Where;
 	if (!ComputeTransform(*Record, Visual, Now, Location, Rotation, Where)) { return; }
-	// Gli assi del corpo (avanti, destra, GIU') in quelli dell'attore (avanti, destra, ALTO): z cambia segno.
-	const FVector OffsetActor(CameraOffsetM.X, CameraOffsetM.Y, -CameraOffsetM.Z);
-	Pawn->SetActorLocation(Location + Rotation.RotateVector(OffsetActor * Units::MetersToUu));
-	// Imbardata a destra, beccheggio in su, rollio a destra: in Unreal gli stessi segni.
-	Player->SetControlRotation((Rotation * CameraRelative.Quaternion()).Rotator());
+	FVector ViewLocation;
+	FQuat ViewRotation;
+	EntityViewPose(Location, Rotation, CameraOffsetM, CameraRelative, ViewLocation, ViewRotation);
+	Pawn->SetActorLocation(ViewLocation);
+	Player->SetControlRotation(ViewRotation.Rotator());
 	if (CameraFovDeg > 1.0 && Player->PlayerCameraManager)
 	{
 		Player->PlayerCameraManager->SetFOV(static_cast<float>(FMath::Clamp(CameraFovDeg, 5.0, 170.0)));

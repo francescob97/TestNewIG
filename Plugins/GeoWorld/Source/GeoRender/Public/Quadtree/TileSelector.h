@@ -82,6 +82,21 @@ namespace GeoWorld::Quadtree
 	                 const Core::FEllipsoid& Ellipsoid = Core::WGS84,
 	                 int32_t MaxNodesToVisit = 200000);
 
+	/**
+	 * La stessa scelta per PIU' VISTE insieme (i canali di un simulatore, uno
+	 * specchietto, una vista attaccata a un'entita' lontana): una tile si
+	 * scarta solo se NESSUNA vista la vede (frustum, orizzonte), e si
+	 * raffina se UNA vista qualsiasi lo chiede. Per ogni tile decide la vista
+	 * piu' esigente: quella con l'errore piu' grande rispetto alla sua soglia
+	 * (che tiene conto del suo "fuori vista" e della sua isteresi). Con una
+	 * vista sola e' esattamente SelectTiles.
+	 */
+	void SelectTilesMulti(const FViewParameters* Views, size_t ViewCount, const ITileAvailability& Availability,
+	                 uint32_t MinLevel, uint32_t MaxLevel,
+	                 FSelectionResult& OutResult,
+	                 const Core::FEllipsoid& Ellipsoid = Core::WGS84,
+	                 int32_t MaxNodesToVisit = 200000);
+
 	// ======================================================================
 	//  IMPLEMENTAZIONE
 	//
@@ -138,19 +153,33 @@ namespace GeoWorld::Quadtree
 	                 FSelectionResult& OutResult, const FEllipsoid& Ellipsoid,
 	                 int32_t MaxNodesToVisit)
 	{
+		SelectTilesMulti(&View, 1, Availability, MinLevel, MaxLevel, OutResult, Ellipsoid, MaxNodesToVisit);
+	}
+
+	inline void SelectTilesMulti(const FViewParameters* Views, size_t ViewCount, const ITileAvailability& Availability,
+	                 uint32_t MinLevel, uint32_t MaxLevel,
+	                 FSelectionResult& OutResult, const FEllipsoid& Ellipsoid,
+	                 int32_t MaxNodesToVisit)
+	{
 		OutResult.Reset();
+		if (!Views || ViewCount == 0) { return; }
 
-		const FFrustumPlanes Planes = MakeFrustumPlanes(View);
-
-		// Un secondo frustum, piu' largo, per decidere cosa e' "fuori vista"
-		// (vedi OutOfViewMarginFactor). Si costruisce solo se serve.
-		const bool bReduceOutOfView = !View.bFrustumCulling && View.OutOfViewErrorFactor > 1.0;
-		FFrustumPlanes WidePlanes = Planes;
-		if (bReduceOutOfView)
+		// Per ogni vista il suo frustum e, se serve, un secondo piu' largo per
+		// decidere cosa e' "fuori vista" (vedi OutOfViewMarginFactor).
+		std::vector<FFrustumPlanes> Planes(ViewCount), WidePlanes(ViewCount);
+		std::vector<char> ReduceOutOfView(ViewCount, 0);
+		for (size_t V = 0; V < ViewCount; ++V)
 		{
-			FViewParameters Wide = View;
-			Wide.FrustumMarginFactor = std::max(View.FrustumMarginFactor, View.OutOfViewMarginFactor);
-			WidePlanes = MakeFrustumPlanes(Wide);
+			const FViewParameters& View = Views[V];
+			Planes[V] = MakeFrustumPlanes(View);
+			ReduceOutOfView[V] = (!View.bFrustumCulling && View.OutOfViewErrorFactor > 1.0) ? 1 : 0;
+			WidePlanes[V] = Planes[V];
+			if (ReduceOutOfView[V])
+			{
+				FViewParameters Wide = View;
+				Wide.FrustumMarginFactor = std::max(View.FrustumMarginFactor, View.OutOfViewMarginFactor);
+				WidePlanes[V] = MakeFrustumPlanes(Wide);
+			}
 		}
 
 		// Radici: tutte le tile del livello minimo. Al livello 0 sono due, e
@@ -186,47 +215,71 @@ namespace GeoWorld::Quadtree
 				Bounds.West, Bounds.South, Bounds.East, Bounds.North,
 				MinHeight, MaxHeight, Ellipsoid);
 
-			// --- Fuori dalla vista? -------------------------------------------
-			// Solo se richiesto: vedi FViewParameters::bFrustumCulling.
-			if (View.bFrustumCulling && !IsSphereInFrustum(Planes, Volume.Centre, Volume.Radius))
+			// Ogni vista dice la sua; decide la piu' esigente.
+			bool bAllFrustumCulled = true, bAllHorizonCulled = true;
+			double BestRatio = -1.0, ScreenSpaceError = 0.0, DistanceToSurface = 0.0, Threshold = 0.0;
+			for (size_t V = 0; V < ViewCount; ++V)
+			{
+				const FViewParameters& View = Views[V];
+
+				// --- Fuori dalla vista? ---------------------------------------
+				// Solo se richiesto: vedi FViewParameters::bFrustumCulling.
+				if (View.bFrustumCulling && !IsSphereInFrustum(Planes[V], Volume.Centre, Volume.Radius)) { continue; }
+				bAllFrustumCulled = false;
+
+				// --- Dietro la curvatura? -------------------------------------
+				// Questo test e' cio' che evita di considerare mezzo pianeta a
+				// ogni frame: senza, tutte le tile dell'emisfero passerebbero il
+				// frustum quando si guarda l'orizzonte.
+				//
+				// Si usa il test sul RETTANGOLO e non quello sulla sfera: la
+				// sfera non riesce a scartare le tile grandi (vedi Culling.h).
+				// Con il frustum acceso non si notava; senza, e' l'unico filtro
+				// che tiene fuori l'altra faccia del pianeta.
+				if (IsTileRectBeyondHorizon(Bounds.West, Bounds.South, Bounds.East, Bounds.North,
+				                            MaxHeight, View.CameraEcef, Ellipsoid))
+				{
+					continue;
+				}
+				bAllHorizonCulled = false;
+
+				// --- Quanto sbaglio se mi fermo qui? ---------------------------
+				const double DistanceToCentre = (Volume.Centre - View.CameraEcef).Length();
+				const double Distance = std::max(0.0, DistanceToCentre - Volume.Radius);
+				const double Error = ComputeScreenSpaceError(
+					GeometricErrorMetres(Key.Level) * View.GeometricErrorScale, Distance, View);
+
+				// Fuori dalla vista si tollera di piu' (vedi OutOfViewErrorFactor).
+				double ViewThreshold = View.MaxScreenSpaceError;
+				if (ReduceOutOfView[V] && !IsSphereInFrustum(WidePlanes[V], Volume.Centre, Volume.Radius))
+				{
+					ViewThreshold *= View.OutOfViewErrorFactor;
+				}
+
+				// Isteresi: chi era raffinato resta raffinato un po' piu' a lungo.
+				if (View.PreviouslyRefined && View.PreviouslyRefined->count(Key) > 0)
+				{
+					ViewThreshold *= View.RefineHysteresis;
+				}
+
+				const double Ratio = Error / std::max(ViewThreshold, 1e-12);
+				if (Ratio > BestRatio)
+				{
+					BestRatio = Ratio;
+					ScreenSpaceError = Error;
+					DistanceToSurface = Distance;
+					Threshold = ViewThreshold;
+				}
+			}
+			if (bAllFrustumCulled)
 			{
 				++OutResult.CulledByFrustum;
 				continue;
 			}
-
-			// --- Dietro la curvatura? -----------------------------------------
-			// Questo test e' cio' che evita di considerare mezzo pianeta a ogni
-			// frame: senza, tutte le tile dell'emisfero passerebbero il frustum
-			// quando si guarda l'orizzonte.
-			//
-			// Si usa il test sul RETTANGOLO e non quello sulla sfera: la sfera
-			// non riesce a scartare le tile grandi (vedi Culling.h). Con il
-			// frustum acceso non si notava; senza, e' l'unico filtro che tiene
-			// fuori l'altra faccia del pianeta.
-			if (IsTileRectBeyondHorizon(Bounds.West, Bounds.South, Bounds.East, Bounds.North,
-			                            MaxHeight, View.CameraEcef, Ellipsoid))
+			if (bAllHorizonCulled)
 			{
 				++OutResult.CulledByHorizon;
 				continue;
-			}
-
-			// --- Quanto sbaglio se mi fermo qui? -------------------------------
-			const double DistanceToCentre = (Volume.Centre - View.CameraEcef).Length();
-			const double DistanceToSurface = std::max(0.0, DistanceToCentre - Volume.Radius);
-			const double ScreenSpaceError = ComputeScreenSpaceError(
-				GeometricErrorMetres(Key.Level) * View.GeometricErrorScale, DistanceToSurface, View);
-
-			// Fuori dalla vista si tollera di piu' (vedi OutOfViewErrorFactor).
-			double Threshold = View.MaxScreenSpaceError;
-			if (bReduceOutOfView && !IsSphereInFrustum(WidePlanes, Volume.Centre, Volume.Radius))
-			{
-				Threshold *= View.OutOfViewErrorFactor;
-			}
-
-			// Isteresi: chi era raffinato resta raffinato un po' piu' a lungo.
-			if (View.PreviouslyRefined && View.PreviouslyRefined->count(Key) > 0)
-			{
-				Threshold *= View.RefineHysteresis;
 			}
 
 			const bool bAtMaxLevel = (Key.Level >= MaxLevel);

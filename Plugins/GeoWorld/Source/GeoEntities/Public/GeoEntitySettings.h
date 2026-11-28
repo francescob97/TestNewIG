@@ -53,6 +53,14 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "CIGI")
 	bool bCigiLocalTime = false;
 
+	/**
+	 * Le viste dell'host diverse da quella della camera si aprono in finestre
+	 * loro (UGeoViewsSubsystem): i canali, lo specchietto, la vista
+	 * dell'istruttore. Ognuna ridisegna la scena intera.
+	 */
+	UPROPERTY(Config, EditAnywhere, Category = "CIGI")
+	bool bCigiViewWindows = false;
+
 	/** All'avvio del Play si mette in ascolto della rete DIS (come geo.Dis.Listen). */
 	UPROPERTY(Config, EditAnywhere, Category = "DIS")
 	bool bDisListenOnStart = false;

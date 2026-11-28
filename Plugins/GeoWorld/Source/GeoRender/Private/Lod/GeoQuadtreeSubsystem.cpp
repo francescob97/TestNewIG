@@ -88,6 +88,8 @@ void UGeoQuadtreeSubsystem::Deinitialize()
 {
 	SelectedTiles.Empty();
 	RenderRequests.Empty();
+	ExtraViewsProvider = nullptr;
+	SelectionViews.clear();
 	PreviouslyRefined.clear();
 	Result.Reset();
 	Plan.Reset();
@@ -222,7 +224,21 @@ bool UGeoQuadtreeSubsystem::RunSelection()
 	// Isteresi sul raffinamento (vedi FViewParameters::RefineHysteresis).
 	View.PreviouslyRefined = &PreviouslyRefined;
 
-	SelectTiles(View, Availability,
+	// Piu' viste: la principale e quelle degli altri (vedi SetExtraViewsProvider).
+	// Le altre prendono dalla principale il modo (frustum o no) e l'isteresi.
+	SelectionViews.clear();
+	SelectionViews.push_back(View);
+	if (ExtraViewsProvider)
+	{
+		ExtraViewsProvider(View, SelectionViews);
+		for (size_t Index = 1; Index < SelectionViews.size(); ++Index)
+		{
+			SelectionViews[Index].bFrustumCulling = View.bFrustumCulling;
+			SelectionViews[Index].PreviouslyRefined = View.PreviouslyRefined;
+		}
+	}
+
+	SelectTilesMulti(SelectionViews.data(), SelectionViews.size(), Availability,
 		static_cast<uint32>(Dataset.GetMinLevel()),
 		static_cast<uint32>(Dataset.GetMaxLevel()), Result);
 
@@ -260,6 +276,7 @@ bool UGeoQuadtreeSubsystem::RunSelection()
 	Stats.ErrorePeggiorePx = static_cast<float>(Result.WorstScreenSpaceError);
 	Stats.SogliaErrorePx = static_cast<float>(MaxScreenSpaceError);
 	Stats.TempoSelezioneMs = static_cast<float>(Elapsed * 1000.0);
+	Stats.Viste = static_cast<int32>(SelectionViews.size());
 
 	Stats.LivelloMinimo = MAX_int32;
 	Stats.LivelloMassimo = 0;
@@ -390,8 +407,9 @@ void UGeoQuadtreeSubsystem::DrawDebugOverlay()
 	Line(Stats.ErrorePeggiorePx > Stats.SogliaErrorePx * 1.5f ? FColor::Yellow : FColor::White,
 		FString::Printf(TEXT("Errore peggiore: %.1f px"), Stats.ErrorePeggiorePx));
 
-	Line(FColor::White, FString::Printf(TEXT("Tile disegnate: %d   livelli %d..%d"),
-		Stats.TileDisegnate, Stats.LivelloMinimo, Stats.LivelloMassimo));
+	Line(FColor::White, FString::Printf(TEXT("Tile disegnate: %d   livelli %d..%d%s"),
+		Stats.TileDisegnate, Stats.LivelloMinimo, Stats.LivelloMassimo,
+		Stats.Viste > 1 ? *FString::Printf(TEXT("   per %d viste (geo.Views.List)"), Stats.Viste) : TEXT("")));
 
 	Line(Stats.VistaIndipendente ? FColor::Green : FColor::Orange, Stats.VistaIndipendente
 		? FString::Printf(TEXT("Modo          : vista-indipendente, fuori vista errore x%.0f, passo mesh %.0f"),

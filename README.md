@@ -113,7 +113,15 @@ Il progetto `TestNewIG` e' un guscio vuoto: tutto il codice vive in
       RTI: un gateway DIS-HLA e `geo.Dis.Listen`. *Scritto senza un RTI: la
       prima federazione vera e' la prova (`docs/hla-design.md`, prova:
       `docs/hla-verifica.md`, per chi impara: `docs/manuale/24-hla.md`)*.
-      Poi le viste multiple
+- [x] **Viste multiple** — più camere in una macchina: canali affiancati che
+      combaciano (`geo.Views.Channels 3 180 40`), frustum fuori asse con la
+      matrice di Unreal (Z invertita), lo specchietto (immagine girata), una
+      vista da un punto fisso, una finestra per vista (senza bordi per un
+      proiettore), l'esposizione comune; le viste di CIGI diverse dalla camera
+      in finestre loro (`geo.Cigi.ViewWindows`); il terreno scelto per tutte le
+      viste insieme (vince la più esigente) *(`docs/viste-design.md`, prova:
+      `docs/viste-verifica.md`, per chi impara: `docs/manuale/25-viste.md`)*.
+      Poi le istanze sincronizzate (più macchine)
 - [x] **Fase 8** — strade, ferrovie e piste da OpenStreetMap, dipinte da lontano e
       **3D da vicino** *(`docs/fase8-design.md`, prova: `docs/fase8-verifica.md`,
       strade 3D, transizioni morbide del terreno e flash: `docs/strade-3d.md`)*
@@ -259,7 +267,7 @@ la build unity (nomi che si scontrano, globali nascosti, include che arrivano
 da un altro file), metodi inesistenti chiamati sulle nostre classi, nomi che in
 Unreal sono macro (`PI`).
 
-1219 test C++ in totale, piu' 291 test Python della pipeline.
+1269 test C++ in totale (23 eseguibili), piu' 291 test Python della pipeline.
 
 **Dopo la prima prova su Torino** (materiale, scene Sentinel, prestazioni): `docs/prova-torino.md`.
 **Dopo la seconda** (troppi triangoli, RAM): `docs/prova-torino-2.md`.
