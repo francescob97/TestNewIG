@@ -420,9 +420,8 @@ volta per tutte, più `bListenOnStart`.
 
 - **CIGI**: fatto, nel capitolo 22. L'host comanda, l'IG obbedisce: il
   modello per indice, le quote sul mare, le risposte sul terreno.
-- **DIS**: le PDU di stato, il timestamp con l'ora, gli algoritmi 1–9 (già
-  pronti qui), le enumerazioni (la tabella c'è), e la direzione **di uscita**
-  (pubblicare le entità nostre), con un'interfaccia sua, separata.
+- **DIS**: fatto, nel capitolo 23, con la direzione **di uscita** (la camera
+  pubblicata).
 - **HLA**: per ultimo, in un modulo **opzionale**: vuole un RTI di terze
   parti, e nessuno deve aver bisogno di un RTI per compilare GeoWorld.
 - **I modelli veri** al posto delle scatole: il capitolo 21 (il primo pezzo

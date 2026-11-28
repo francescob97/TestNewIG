@@ -53,6 +53,42 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "CIGI")
 	bool bCigiLocalTime = false;
 
+	/** All'avvio del Play si mette in ascolto della rete DIS (come geo.Dis.Listen). */
+	UPROPERTY(Config, EditAnywhere, Category = "DIS")
+	bool bDisListenOnStart = false;
+
+	/** La porta UDP di DIS: 3000 di solito (alcune reti usano 62040). */
+	UPROPERTY(Config, EditAnywhere, Category = "DIS", meta = (ClampMin = "1", ClampMax = "65535"))
+	int32 DisPort = 3000;
+
+	/** L'esercitazione da ascoltare (0: tutte) e con cui si pubblica. */
+	UPROPERTY(Config, EditAnywhere, Category = "DIS", meta = (ClampMin = "0", ClampMax = "255"))
+	int32 DisExercise = 1;
+
+	/** Dove si pubblica: il broadcast, un indirizzo, o un gruppo multicast (224-239.x.x.x: ci si unisce anche per ascoltare). */
+	UPROPERTY(Config, EditAnywhere, Category = "DIS")
+	FString DisAddress = TEXT("255.255.255.255");
+
+	/** All'avvio (con l'ascolto) la camera si pubblica come un'entita' DIS. */
+	UPROPERTY(Config, EditAnywhere, Category = "DIS")
+	bool bDisPublishOnStart = false;
+
+	/** Il nostro sito, applicazione, entita' in rete (sito e applicazione non devono essere di nessun altro). */
+	UPROPERTY(Config, EditAnywhere, Category = "DIS", meta = (ClampMin = "1", ClampMax = "65534"))
+	int32 DisSite = 1;
+	UPROPERTY(Config, EditAnywhere, Category = "DIS", meta = (ClampMin = "1", ClampMax = "65534"))
+	int32 DisApplication = 3001;
+	UPROPERTY(Config, EditAnywhere, Category = "DIS", meta = (ClampMin = "1", ClampMax = "65534"))
+	int32 DisEntity = 1;
+
+	/** Il tipo della camera pubblicata, i sette numeri di DIS (di serie: un aereo, 1.2.105.1). */
+	UPROPERTY(Config, EditAnywhere, Category = "DIS")
+	FString DisPublishedKind = TEXT("1.2.105.1.0.0.0");
+
+	/** Il nome (11 caratteri al massimo). */
+	UPROPERTY(Config, EditAnywhere, Category = "DIS")
+	FString DisMarking = TEXT("GEOWORLD");
+
 	/**
 	 * La cartella dei modelli (fuori dal progetto va benissimo): i file delle
 	 * regole della tabella (F16/f16.flt) partono da qui, e le texture che un

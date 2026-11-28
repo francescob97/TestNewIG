@@ -36,6 +36,7 @@ import time
 from . import __version__, tiling, tileformat, geoid, environment, fetch as fetch_module, manifest as manifest_module
 from . import starbuild
 from . import cigi
+from . import dis
 from . import entitygen
 from . import modelconvert
 from . import (fetchimagery, imagecut, imageformat, imagerybuild,
@@ -953,6 +954,17 @@ def command_demo_cigi(args: argparse.Namespace) -> int:
     return 0
 
 
+def command_demo_dis(args: argparse.Namespace) -> int:
+    try:
+        sent, received = dis.run_demo(to=args.to, port=args.port, rate=args.rate, duration=args.duration,
+                                      exercise=args.exercise, centre_lat=args.lat, centre_lon=args.lon, report=log)
+    except (ValueError, OSError) as error:
+        log(f"ERRORE: {error}")
+        return 1
+    log(f"Mandate {sent} PDU, ricevute {received} Entity State di altri.")
+    return 0
+
+
 def command_convert_models(args: argparse.Namespace) -> int:
     tools = modelconvert.find_tools(osgconv=args.osgconv, fbx2gltf=args.fbx2gltf, blender=args.blender)
     try:
@@ -1289,6 +1301,19 @@ def build_parser() -> argparse.ArgumentParser:
     demo_cigi.add_argument("--lon", type=float, default=entitygen.DEFAULT_CENTRE[1])
     demo_cigi.add_argument("--fixture", help="invece di girare, scrive il messaggio di prova dei test C++ in questo file")
     demo_cigi.set_defaults(func=command_demo_cigi)
+
+    demo_dis = subparsers.add_parser(
+        "demo-dis", help="DIS: una rete finta (aerei, elicottero, auto, un carro che spara) per geo.Dis.Listen")
+    demo_dis.add_argument("--to", default="255.255.255.255",
+                          help="dove mandare: broadcast (default), un indirizzo (127.0.0.1 sulla stessa macchina) o un gruppo multicast")
+    demo_dis.add_argument("--port", type=int, default=dis.DIS_PORT, help=f"la porta (default {dis.DIS_PORT})")
+    demo_dis.add_argument("--exercise", type=int, default=1, help="l'esercitazione (default 1)")
+    demo_dis.add_argument("--rate", type=float, default=5.0, help="Entity State al secondo per entita' (default 5)")
+    demo_dis.add_argument("--duration", type=float, help="per quanti secondi (default: finche' non lo fermi con Ctrl+C)")
+    demo_dis.add_argument("--lat", type=float, default=entitygen.DEFAULT_CENTRE[0],
+                          help=f"il centro della scena (default {entitygen.DEFAULT_CENTRE[0]}, Torino)")
+    demo_dis.add_argument("--lon", type=float, default=entitygen.DEFAULT_CENTRE[1])
+    demo_dis.set_defaults(func=command_demo_dis)
 
     convert = subparsers.add_parser(
         "convert-models",

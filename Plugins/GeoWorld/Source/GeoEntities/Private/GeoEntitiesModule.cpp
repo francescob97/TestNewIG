@@ -7,6 +7,7 @@
 #include "GeoCoreModule.h"
 #include "GeoConsoleArgs.h"
 #include "GeoCigiSubsystem.h"
+#include "GeoDisSubsystem.h"
 #include "GeoEntitySettings.h"
 #include "GeoEntitySubsystem.h"
 #include "GeoPositionHudSubsystem.h"
@@ -865,6 +866,139 @@ static FAutoConsoleCommandWithWorldAndArgs GeoCigiLocalTimeCommand(
 	}));
 
 // ============================================================================
+//  DIS: GeoWorld in una rete DIS (docs/manuale/23-dis.md)
+// ============================================================================
+
+namespace GeoDisConsole
+{
+	static UGeoDisSubsystem* Get(UWorld* World)
+	{
+		UGeoDisSubsystem* Dis = World ? World->GetSubsystem<UGeoDisSubsystem>() : nullptr;
+		if (!Dis) { GeoEntitiesConsole::Report(TEXT("DIS: nessun mondo (apri un livello)"), FColor::Red); }
+		return Dis;
+	}
+}
+
+// --- geo.Dis.Listen -----------------------------------------------------------
+static FAutoConsoleCommandWithWorldAndArgs GeoDisListenCommand(
+	TEXT("geo.Dis.Listen"),
+	TEXT("geo.Dis.Listen [porta] [esercitazione] [indirizzo] - entra nella rete DIS: ascolta la porta UDP (default 3000) e l'esercitazione (default 1; 0 = tutte); l'indirizzo e' dove si pubblica (default il broadcast; un gruppo multicast 224-239.x.x.x per unirsi). Per provare: geoworld demo-dis --to 127.0.0.1."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& Args, UWorld* World)
+	{
+		UGeoDisSubsystem* Dis = GeoDisConsole::Get(World);
+		if (!Dis) { return; }
+		const UGeoEntitySettings* Settings = GetDefault<UGeoEntitySettings>();
+		const int32 Port = Args.Num() >= 1 ? FMath::Clamp(FCString::Atoi(*Args[0]), 1, 65535) : Settings->DisPort;
+		const int32 Exercise = Args.Num() >= 2 ? FMath::Clamp(FCString::Atoi(*Args[1]), 0, 255) : Settings->DisExercise;
+		const FString Address = Args.Num() >= 3 ? Args[2] : Settings->DisAddress;
+		FString Error;
+		if (!Dis->Listen(Port, Exercise, Address, Error))
+		{
+			GeoEntitiesConsole::Report(FString::Printf(TEXT("DIS: %s"), *Error), FColor::Red);
+			return;
+		}
+		GeoEntitiesConsole::Report(FString::Printf(TEXT("DIS: in ascolto sulla porta %d, esercitazione %d. Una rete di prova: Pipeline> geoworld demo-dis --to 127.0.0.1"), Port, Exercise));
+	}));
+
+// --- geo.Dis.Stop -------------------------------------------------------------
+static FAutoConsoleCommandWithWorld GeoDisStopCommand(
+	TEXT("geo.Dis.Stop"),
+	TEXT("Esce dalla rete DIS: chiude la porta, toglie le entita' degli altri, smette di pubblicare."),
+	FConsoleCommandWithWorldDelegate::CreateStatic([](UWorld* World)
+	{
+		UGeoDisSubsystem* Dis = GeoDisConsole::Get(World);
+		if (!Dis) { return; }
+		Dis->Stop();
+		GeoEntitiesConsole::Report(TEXT("DIS: fermo."));
+	}));
+
+// --- geo.Dis.Status -----------------------------------------------------------
+static FAutoConsoleCommandWithWorld GeoDisStatusCommand(
+	TEXT("geo.Dis.Status"),
+	TEXT("DIS: la porta, le PDU ricevute per tipo, quelle saltate (altre esercitazioni, le nostre), gli eventi, la pubblicazione."),
+	FConsoleCommandWithWorldDelegate::CreateStatic([](UWorld* World)
+	{
+		UGeoDisSubsystem* Dis = GeoDisConsole::Get(World);
+		if (!Dis) { return; }
+		for (const FString& Line : Dis->Describe()) { GeoEntitiesConsole::Report(Line, FColor::White); }
+	}));
+
+// --- geo.Dis.Events -----------------------------------------------------------
+static FAutoConsoleCommandWithWorldAndArgs GeoDisEventsCommand(
+	TEXT("geo.Dis.Events"),
+	TEXT("geo.Dis.Events [quanti] [0|1] - gli ultimi spari e detonazioni (default 10); il secondo numero accende o spegne il loro segno a schermo."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& Args, UWorld* World)
+	{
+		UGeoDisSubsystem* Dis = GeoDisConsole::Get(World);
+		if (!Dis) { return; }
+		if (Args.Num() >= 2) { Dis->SetDrawEvents(Args[1] == TEXT("1")); }
+		const int32 Count = Args.Num() >= 1 ? FMath::Clamp(FCString::Atoi(*Args[0]), 1, 20) : 10;
+		for (const FString& Line : Dis->DescribeEvents(Count)) { GeoEntitiesConsole::Report(Line, FColor::White); }
+	}));
+
+// --- geo.Dis.Publish ----------------------------------------------------------
+static FAutoConsoleCommandWithWorldAndArgs GeoDisPublishCommand(
+	TEXT("geo.Dis.Publish"),
+	TEXT("geo.Dis.Publish [0|1] [sito:applicazione:entita'] [tipo] [nome] - la camera del Play come un'entita' DIS per gli altri simulatori (es. geo.Dis.Publish 1 1:3001:1 1.2.105.1 GEOWORLD). Si manda quando chi ascolta sbaglierebbe di piu' di 1 m o 3 gradi, e ogni 5 s."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& RawArgs, UWorld* World)
+	{
+		UGeoDisSubsystem* Dis = GeoDisConsole::Get(World);
+		if (!Dis) { return; }
+		const TArray<FString> Args = GeoWorld::Console::QuotedArgs(RawArgs);
+		const bool bOn = Args.Num() >= 1 ? Args[0] == TEXT("1") : !Dis->IsPublishing();
+		if (Args.Num() >= 2)
+		{
+			const GeoWorld::Dis::FPublisher::FSettings& Current = Dis->GetPublishSettings();
+			GeoWorld::Dis::FEntityId Id = Current.Id;
+			GeoWorld::Entities::FEntityKind Kind = Current.Kind;
+			if (!GeoWorld::Dis::ParseIdText(TCHAR_TO_UTF8(*Args[1]), Id))
+			{
+				GeoEntitiesConsole::Report(FString::Printf(TEXT("DIS: '%s' non e' un id (sito:applicazione:entita', es. 1:3001:1)"), *Args[1]), FColor::Red);
+				return;
+			}
+			if (Args.Num() >= 3 && !GeoWorld::Dis::ParseKindText(TCHAR_TO_UTF8(*Args[2]), Kind))
+			{
+				GeoEntitiesConsole::Report(FString::Printf(TEXT("DIS: '%s' non e' un tipo (sette numeri con i punti, es. 1.2.105.1)"), *Args[2]), FColor::Red);
+				return;
+			}
+			Dis->SetPublishedEntity(Id, Kind, Args.Num() >= 4 ? Args[3] : FString(UTF8_TO_TCHAR(Current.Marking.c_str())));
+		}
+		if (bOn && !Dis->IsListening())
+		{
+			GeoEntitiesConsole::Report(TEXT("DIS: prima geo.Dis.Listen (si pubblica con lo stesso socket)"), FColor::Yellow);
+			return;
+		}
+		Dis->SetPublishing(bOn);
+		const GeoWorld::Dis::FPublisher::FSettings& S = Dis->GetPublishSettings();
+		GeoEntitiesConsole::Report(bOn ? FString::Printf(TEXT("DIS: pubblico la camera come %s '%s' (tipo %s)"), UTF8_TO_TCHAR(S.Id.Text().c_str()),
+			UTF8_TO_TCHAR(S.Marking.c_str()), UTF8_TO_TCHAR(S.Kind.Text().c_str())) : FString(TEXT("DIS: non pubblico piu'")));
+	}));
+
+// --- geo.Dis.Timestamps ---------------------------------------------------------
+static FAutoConsoleCommandWithWorldAndArgs GeoDisTimestampsCommand(
+	TEXT("geo.Dis.Timestamps"),
+	TEXT("geo.Dis.Timestamps [0|1] - usa i timestamp delle PDU (di serie si'). 0: vale l'arrivo, per i simulatori che li mandano sbagliati (entita' che saltano avanti e indietro)."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& Args, UWorld* World)
+	{
+		UGeoDisSubsystem* Dis = GeoDisConsole::Get(World);
+		if (!Dis) { return; }
+		Dis->SetUseTimestamps(Args.Num() >= 1 ? Args[0] == TEXT("1") : !Dis->UsesTimestamps());
+		GeoEntitiesConsole::Report(Dis->UsesTimestamps() ? TEXT("DIS: uso i timestamp") : TEXT("DIS: ignoro i timestamp (vale l'arrivo)"));
+	}));
+
+// --- geo.Dis.Clamp -------------------------------------------------------------
+static FAutoConsoleCommandWithWorldAndArgs GeoDisClampCommand(
+	TEXT("geo.Dis.Clamp"),
+	TEXT("geo.Dis.Clamp [0|1] - i veicoli di terra e le persone di DIS si appoggiano al NOSTRO terreno (di serie si': il loro simulatore ne ha un altro)."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& Args, UWorld* World)
+	{
+		UGeoDisSubsystem* Dis = GeoDisConsole::Get(World);
+		if (!Dis) { return; }
+		Dis->SetClampGround(Args.Num() >= 1 ? Args[0] == TEXT("1") : !Dis->ClampsGround());
+		GeoEntitiesConsole::Report(Dis->ClampsGround() ? TEXT("DIS: terra e persone sul nostro terreno") : TEXT("DIS: terra e persone dove dicono loro"));
+	}));
+
+// ============================================================================
 //  Il modulo: la riga del riquadro della posizione
 // ============================================================================
 
@@ -881,6 +1015,9 @@ namespace GeoEntitiesHud
 		const UGeoCigiSubsystem* Cigi = World->GetSubsystem<UGeoCigiSubsystem>();
 		const FString CigiState = Cigi ? Cigi->DescribeForHud() : FString();
 		if (!CigiState.IsEmpty()) { Lines.Emplace(TEXT("CIGI"), CigiState); }
+		const UGeoDisSubsystem* Dis = World->GetSubsystem<UGeoDisSubsystem>();
+		const FString DisState = Dis ? Dis->DescribeForHud() : FString();
+		if (!DisState.IsEmpty()) { Lines.Emplace(TEXT("DIS"), DisState); }
 	}
 }
 

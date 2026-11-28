@@ -274,6 +274,8 @@ public:
 	bool GetEntityWorldPose(const FEntityKey& Key, FVector& OutLocation, FQuat& OutRotation);
 	/** La posa in ECEF (corpo -> ECEF); la quota di chi e' appoggiato e' quella del terreno disegnato. */
 	bool GetEntityPoseEcef(const FEntityKey& Key, GeoWorld::Core::FEcef& OutPosition, GeoWorld::Entities::FQuatD& OutOrientation) const;
+	/** Il nome di un'entita' nel registro (il nominativo, il "marking"). False se non c'e'. */
+	bool GetEntityLabel(const FEntityKey& Key, FString& OutLabel) const;
 	/** L'ondulazione del geoide (m) in un punto: quella del dataset dell'acqua, o quella di ripiego. */
 	double GetGeoidUndulation(double LatDeg, double LonDeg) { return UndulationAt(GeoWorld::Core::FGeodetic::FromDegrees(LatDeg, LonDeg, 0.0)); }
 

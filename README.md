@@ -96,7 +96,16 @@ Il progetto `TestNewIG` e' un guscio vuoto: tutto il codice vive in
       collisione e Start of Frame; un host finto (`geoworld demo-cigi`);
       `geo.Cigi.*` *(`docs/cigi-design.md`, prova: `docs/cigi-verifica.md`,
       per chi impara: `docs/manuale/22-cigi.md`)*.
-      Poi DIS, HLA
+      **DIS**: le Entity State (e gli Update di DIS 7) dai simulatori della
+      rete, con gli angoli rispetto a ECEF, le parti in radianti, l'accele-
+      razione degli algoritmi nel corpo riportata nel mondo, un orologio per
+      ogni simulatore, il battito e i 12 s; spari e detonazioni come eventi
+      (delegati, segni a schermo); la camera pubblicata solo quando chi ascolta
+      sbaglierebbe troppo. Le PDU sono uguali byte per byte a quelle di
+      open-dis; una rete finta (`geoworld demo-dis`); `geo.Dis.*`
+      *(`docs/dis-design.md`, prova: `docs/dis-verifica.md`, per chi impara:
+      `docs/manuale/23-dis.md`)*.
+      Poi HLA
 - [x] **Fase 8** — strade, ferrovie e piste da OpenStreetMap, dipinte da lontano e
       **3D da vicino** *(`docs/fase8-design.md`, prova: `docs/fase8-verifica.md`,
       strade 3D, transizioni morbide del terreno e flash: `docs/strade-3d.md`)*
@@ -242,7 +251,7 @@ la build unity (nomi che si scontrano, globali nascosti, include che arrivano
 da un altro file), metodi inesistenti chiamati sulle nostre classi, nomi che in
 Unreal sono macro (`PI`).
 
-1155 test C++ in totale, piu' 280 test Python della pipeline.
+1196 test C++ in totale, piu' 291 test Python della pipeline.
 
 **Dopo la prima prova su Torino** (materiale, scene Sentinel, prestazioni): `docs/prova-torino.md`.
 **Dopo la seconda** (troppi triangoli, RAM): `docs/prova-torino-2.md`.

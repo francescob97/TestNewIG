@@ -36,6 +36,8 @@ posizione. È fatto di componenti. (1)
 
 **Big-endian** — l'ordine dei byte con il più significativo per primo, quello di OpenFlight e delle SGI (nate su macchine che lo usavano). I PC sono little-endian: ogni numero del file va letto girando i byte. (21)
 
+**Battito (DIS)** — un simulatore DIS rimanda le sue entità anche ferme, ogni 5 s; dopo 12 s di silenzio un'entità se n'è andata. (23)
+
 **Ballpark** — la "trasformazione approssimata" di PROJ, che in mancanza della
 griglia geoidica non applica lo scostamento verticale, in silenzio. (3)
 
@@ -122,7 +124,7 @@ possano leggere pezzi via rete senza scaricarlo tutto. (7)
 
 **Dead reckoning** (*navigazione stimata*) — inventare dove sta un'entità fra due aggiornamenti, dalla sua velocità (e accelerazione, e velocità angolare). DIS ne definisce nove algoritmi; GeoWorld ne ha uno solo, parametrico (`Extrapolate`). (20)
 
-**DIS** (*Distributed Interactive Simulation*, IEEE 1278.1) — il protocollo dove ogni simulatore possiede e annuncia le sue entità, in UDP. Posizione in ECEF, angoli rispetto agli assi ECEF, un timestamp che riparte ogni ora. (20)
+**DIS** (*Distributed Interactive Simulation*, IEEE 1278.1) — il protocollo dove ogni simulatore possiede e annuncia le sue entità, in UDP. Posizione in ECEF, angoli rispetto agli assi ECEF, un timestamp che riparte ogni ora. `geo.Dis.Listen`, `geo.Dis.Publish`. (20, 23)
 
 **DOF** (*degree of freedom*, nodo di OpenFlight) — una parte del modello che si muove, con il suo sistema di riferimento (il perno e gli assi) e i suoi limiti: una torretta, un tettuccio, un timone. Si muove con `Prima · Moto · Dopo`; i suoi angoli sono matematici (imbardata positiva a sinistra). (21)
 
@@ -347,6 +349,8 @@ e +52 m. (3)
 
 **Opcode** — il numero che apre un pacchetto (CIGI: 2 Entity Control, 24 HAT/HOT Request, 101 Start of Frame...), seguito dalla lunghezza: chi non lo conosce lo salta. (22)
 
+**open-dis** — un'implementazione di DIS in Python (PyPI: `opendis`), non nostra: scrive le PDU di prova con cui si confrontano byte per byte quelle di GeoWorld. (23)
+
 **OpenFlight** (`.flt`) — il formato dei modelli della simulazione visiva da trent'anni: binario, big-endian, una sequenza di record con Push e Pop per la gerarchia, palette di colori, texture e materiali, e i nodi che servono a un IG (DOF, switch, LOD, sequenze, riferimenti esterni, punti luce, codici IR). (21)
 
 **OpenStreetMap (OSM)** — la mappa libera del mondo fatta dai volontari: strade, ferrovie,
@@ -400,6 +404,8 @@ sua coordinata. (7)
 **Post riempito** — un post del terreno dove il sorgente non aveva dati, scritto dalla pipeline con il livello del mare. Per l'acqua non è terreno: si riconosce perché vale esattamente il geoide. (13)
 
 **Posa (di un nodo)** — traslazione, rotazione (un quaternione) e scala, come le scrive glTF: la matrice è T · R · S. Le animazioni cambiano la posa; per i nodi animati sta nello stato del rig. (21)
+
+**PDU** (*Protocol Data Unit*) — un messaggio di DIS: 12 byte di intestazione (versione, esercitazione, tipo, famiglia, timestamp, lunghezza) e il corpo, tutto big-endian. Entity State, Fire, Detonation... (23)
 
 **Precessione** — l'asse della Terra gira come una trottola, un giro in 26.000 anni: il cielo scivola di 50" l'anno. Le posizioni di un catalogo del 2000 vanno portate alla data. (18)
 
@@ -538,6 +544,8 @@ testabile e codice che usa il motore. (0)
 **TT e UT** — il Tempo Terrestre, uniforme (quello dei calcoli dei pianeti), e il Tempo Universale, che segue la rotazione della Terra (quello degli orologi). Differiscono di ΔT, ~69 s nel 2024. (18)
 
 **Teletrasporto** — uno spostamento, in un aggiornamento solo, oltre metà della quota. Svuota le code, azzera la velocità, fa partire il riscaldamento. (11)
+
+**Teorema del trasporto** — la derivata di un vettore vista da un sistema che ruota: nel mondo = nel corpo + ω × v. Per DIS: l'accelerazione degli algoritmi negli assi del corpo si riporta nel mondo con a = R (ab + ω × vb). (23)
 
 **Tick** — il metodo chiamato a ogni frame. (1)
 
@@ -735,10 +743,14 @@ il primo comando da provare quando non si vede niente. (6)
 | `Public/Models/Visibility.h` | le luci delle entità, i pixel da lontano, l'assetto da quattro punti, le scie (puro) |
 | `Private/ModelLibrary/GeoModelLibrary.cpp` | i modelli letti su un thread di lavoro, mesh, texture e materiali sul game thread |
 | `Public/Entities/SharedMemoryFormat.h` | il formato della memoria condivisa e il seqlock (puro) |
+| `Public/Entities/Bytes.h` | i numeri nei due ordini dei byte, per CIGI e DIS (puro) |
+| `Public/Dis/DisPdu.h`, `DisTranslator.h`, `DisPublisher.h` | DIS: le PDU, la traduzione (aspetto, parti, accelerazione nel mondo, l'orologio di ogni simulatore, il battito), la pubblicazione con le soglie (puri) |
 | `Public/Cigi/CigiPackets.h`, `CigiTranslator.h` | CIGI 3.3: i pacchetti (l'ordine dei byte, i campi a bit), il traduttore con la memoria dell'host, l'ambiente, le viste, le risposte (puri) |
 | `Public/Sources/GeoEntitySource.h` | l'interfaccia di una sorgente, la coda MPSC |
 | `Private/Sources/GeoSharedMemory*.cpp` | la memoria con il nome (Windows, Linux, macOS) e il thread che la legge |
 | `Private/Sources/GeoCigiSource.cpp` | il socket UDP di CIGI e il thread che ascolta l'host |
+| `Private/Sources/GeoDisSource.cpp` | il socket UDP di DIS (broadcast, multicast) e il thread che ascolta la rete |
+| `Public/GeoDisSubsystem.h` | GeoWorld in una rete DIS: gli spari e le detonazioni, la camera pubblicata (`geo.Dis.*`) |
 | `Public/GeoCigiSubsystem.h` | GeoWorld come IG: cielo e meteo dell'host, la camera della vista, le risposte (`geo.Cigi.*`) |
 | `Public/GeoEntitySubsystem.h`, `GeoEntitySettings.h` | il subsystem (registro, attori con le parti dei modelli, suolo, nomi, camera), le impostazioni |
 | `Private/GeoEntitiesModule.cpp` | i comandi `geo.Entities.*`, la riga delle stampe |
@@ -747,7 +759,8 @@ il primo comando da provare quando non si vede niente. (6)
 
 | File | Contenuto |
 |---|---|
-| `Tools/StandaloneTests/*` | i venti eseguibili di test senza Unreal |
+| `Tools/StandaloneTests/*` | i ventuno eseguibili di test senza Unreal |
+| `Tools/StandaloneTests/make_dis_fixture.py` | le PDU di prova di DIS scritte da open-dis |
 | `Tools/StandaloneTests/make_blender_tank.py` | il carro della fixture `blender_tank.glb`, fatto con Blender |
 | `Tools/StandaloneTests/geomodel_info.cpp` | `geomodel_info`: cosa c'è dentro un modello (`.flt`, `.obj`, `.gltf`, `.glb`), senza Unreal |
 | `Tools/StandaloneTests/HlslShim.h` | quel tanto di HLSL che serve a compilare come C++ gli shader di nuvole, suolo, alberi, edifici e cielo |
@@ -783,10 +796,11 @@ il primo comando da provare quando non si vede niente. (6)
 | `geoworld/starbuild.py` | le stelle vere (il catalogo di Yale) |
 | `geoworld/entitygen.py` | il generatore finto di entità in memoria condivisa (`demo-entities`) |
 | `geoworld/cigi.py` | un host CIGI finto (`demo-cigi`) e la seconda scrittura dei pacchetti |
+| `geoworld/dis.py` | una rete DIS finta (`demo-dis`) e la terza scrittura delle PDU |
 | `geoworld.bat`, `geoworld.sh` | la pipeline senza installazione (prepara l'ambiente la prima volta) |
 | `costruisci-dted.bat`, `costruisci-vegetazione.bat`, `costruisci-edifici.bat` | i doppi clic: terreno, alberi, edifici |
 | `geoworld/modelconvert.py` | `convert-models`: i modelli chiusi in `.flt` e `.glb` (osgconv, FBX2glTF, Blender) |
-| `tests/*.py` | 280 test |
+| `tests/*.py` | 291 test |
 
 ### Documenti
 
@@ -805,6 +819,8 @@ il primo comando da provare quando non si vede niente. (6)
 | `docs/modelli-verifica.md` | come provare i modelli dai file |
 | `docs/cigi-design.md` | CIGI: i pacchetti, le entità, il moto, l'ambiente, le viste, le risposte; che cosa manca |
 | `docs/cigi-verifica.md` | come provare CIGI con l'host finto |
+| `docs/dis-design.md` | DIS: le PDU, la traduzione, il tempo, il battito, gli eventi, la pubblicazione; che cosa manca |
+| `docs/dis-verifica.md` | come provare DIS con la rete finta |
 | `docs/fase8-design.md` | strade, ferrovie, piste; il programma delle fasi 8–12 |
 | `docs/fase8-verifica.md` | come provare le strade |
 | `docs/strade-3d.md` | strade 3D da vicino, e il flash del rebase |

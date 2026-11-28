@@ -994,6 +994,14 @@ bool UGeoEntitySubsystem::GetEntityWorldPose(const FEntityKey& Key, FVector& Out
 	return ComputeTransform(*Record, Visuals.Find(Key), FPlatformTime::Seconds(), OutLocation, OutRotation, Where);
 }
 
+bool UGeoEntitySubsystem::GetEntityLabel(const FEntityKey& Key, FString& OutLabel) const
+{
+	const FEntityRecord* Record = Registry.Find(Key);
+	if (!Record) { return false; }
+	OutLabel = ToFString(Record->Label);
+	return true;
+}
+
 bool UGeoEntitySubsystem::GetEntityPoseEcef(const FEntityKey& Key, Core::FEcef& OutPosition, FQuatD& OutOrientation) const
 {
 	const FEntityRecord* Record = Registry.Find(Key);

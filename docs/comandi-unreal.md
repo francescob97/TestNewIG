@@ -4,7 +4,7 @@
 > Non modificarlo a mano: i controlli statici (`CheckSourceDiscipline.sh`, regola 7)
 > dicono quando e' indietro. In Unreal lo stesso elenco lo da' `geo.Help`.
 
-**196 comandi** in 15 gruppi.
+**203 comandi** in 16 gruppi.
 
 ## Come si usano
 
@@ -56,6 +56,7 @@
 - [Il cielo](#il-cielo) — `geo.Sky.*`, 18 comandi
 - [La camera di volo](#la-camera-di-volo) — `geo.Fly.*`, 2 comandi
 - [Cigi](#cigi) — `geo.Cigi.*`, 8 comandi
+- [Dis](#dis) — `geo.Dis.*`, 7 comandi
 - [Entities](#entities) — `geo.Entities.*`, 32 comandi
 - [Lights](#lights) — `geo.Lights.*`, 11 comandi
 
@@ -301,6 +302,18 @@ Solo in Play: velocita' proporzionale alla quota.
 | `geo.Cigi.Environment [0\|1]` | il cielo e il meteo seguono l'host (Celestial Sphere, Atmosphere, Weather Control). 0: restano i nostri. |
 | `geo.Cigi.LocalTime [0\|1]` | l'ora di Celestial Sphere e' locale (di serie no: UTC, come la ICD 3.3; alcuni host mandano quella locale). |
 
+## Dis
+
+| Comando | Cosa fa |
+|---|---|
+| `geo.Dis.Listen [porta] [esercitazione] [indirizzo]` | entra nella rete DIS: ascolta la porta UDP (default 3000) e l'esercitazione (default 1; 0 = tutte); l'indirizzo e' dove si pubblica (default il broadcast; un gruppo multicast 224-239.x.x.x per unirsi). Per provare: geoworld demo-dis --to 127.0.0.1. |
+| `geo.Dis.Stop` | Esce dalla rete DIS: chiude la porta, toglie le entita' degli altri, smette di pubblicare. |
+| `geo.Dis.Status` | DIS: la porta, le PDU ricevute per tipo, quelle saltate (altre esercitazioni, le nostre), gli eventi, la pubblicazione. |
+| `geo.Dis.Events [quanti] [0\|1]` | gli ultimi spari e detonazioni (default 10); il secondo numero accende o spegne il loro segno a schermo. |
+| `geo.Dis.Publish [0\|1] [sito:applicazione:entita'] [tipo] [nome]` | la camera del Play come un'entita' DIS per gli altri simulatori (es. geo.Dis.Publish 1 1:3001:1 1.2.105.1 GEOWORLD). Si manda quando chi ascolta sbaglierebbe di piu' di 1 m o 3 gradi, e ogni 5 s. |
+| `geo.Dis.Timestamps [0\|1]` | usa i timestamp delle PDU (di serie si'). 0: vale l'arrivo, per i simulatori che li mandano sbagliati (entita' che saltano avanti e indietro). |
+| `geo.Dis.Clamp [0\|1]` | i veicoli di terra e le persone di DIS si appoggiano al NOSTRO terreno (di serie si': il loro simulatore ne ha un altro). |
+
 ## Entities
 
 | Comando | Cosa fa |
@@ -373,7 +386,7 @@ Non sono di GeoWorld, ma la documentazione li usa spesso.
 | File | Comandi |
 |---|---|
 | `Plugins/GeoWorld/Source/GeoCore/Private/GeoCoreModule.cpp` | 10 |
-| `Plugins/GeoWorld/Source/GeoEntities/Private/GeoEntitiesModule.cpp` | 40 |
+| `Plugins/GeoWorld/Source/GeoEntities/Private/GeoEntitiesModule.cpp` | 47 |
 | `Plugins/GeoWorld/Source/GeoRender/Private/GeoRenderModule.cpp` | 134 |
 | `Plugins/GeoWorld/Source/GeoTiles/Private/GeoTilesModule.cpp` | 10 |
 | `Plugins/GeoWorld/Source/GeoWorldEditor/Private/GeoTerrainMaterialFactory.cpp` | 1 |

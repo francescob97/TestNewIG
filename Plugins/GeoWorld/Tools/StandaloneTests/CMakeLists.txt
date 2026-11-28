@@ -290,3 +290,14 @@ else()
 endif()
 add_test(NAME geocigi COMMAND geocigi_tests
 	${CMAKE_CURRENT_SOURCE_DIR}/../../Source/GeoTiles/TestData/cigi_host_frame.bin)
+
+# DIS: le PDU, il traduttore, la pubblicazione (con il confronto dei byte di open-dis).
+add_executable(geodis_tests geodis_main.cpp)
+target_include_directories(geodis_tests PRIVATE ${GEOENTITIES_DIR}/Public ${GEOCORE_DIR}/Public)
+if (MSVC)
+	target_compile_options(geodis_tests PRIVATE /W4)
+else()
+	target_compile_options(geodis_tests PRIVATE -Wall -Wextra -Werror=shadow -O2)
+endif()
+add_test(NAME geodis COMMAND geodis_tests
+	${CMAKE_CURRENT_SOURCE_DIR}/../../Source/GeoTiles/TestData/dis_fixture.bin)

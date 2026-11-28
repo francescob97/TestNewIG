@@ -180,6 +180,23 @@ namespace GeoWorld::Entities
 	}
 
 	/**
+	 * Il contrario di ActorAxesInUnreal: dagli assi di un attore (o di una
+	 * camera: avanti, destra, ALTO) nello spazio di Unreal all'orientamento
+	 * canonico (corpo -> ECEF). Serve a chi PUBBLICA (DIS): la camera e' un
+	 * attore di Unreal. La base e' ortonormale: l'inversa e' la trasposta; la
+	 * riflessione della base e quella dell'alto si annullano (det +1).
+	 */
+	inline FQuatD OrientationFromActorAxes(const FMat3& EcefToUnreal, const FEcef& ForwardUe, const FEcef& RightUe, const FEcef& UpUe)
+	{
+		const FMat3 UnrealToEcef = EcefToUnreal.Transposed();
+		const FEcef X = UnrealToEcef.Transform(ForwardUe);
+		const FEcef Y = UnrealToEcef.Transform(RightUe);
+		const FEcef Z = UnrealToEcef.Transform(UpUe) * -1.0;
+		// Le colonne della rotazione sono le immagini degli assi del corpo.
+		return FQuatD::FromMatrix(FMat3::FromRows(X, Y, Z).Transposed());
+	}
+
+	/**
 	 * Una velocita' angolare dagli assi del corpo (p, q, r: avanti, destra,
 	 * GIU') a quelli di un attore (avanti, destra, ALTO): -p, -q, +r.
 	 *

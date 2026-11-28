@@ -284,7 +284,7 @@ cabina dell'entità 0. `geo.Cigi.Status` dice tutto il resto.
 
 ## 22.10 Che cosa manca
 
-- le **viste multiple**: più camere, una per vista CIGI (il prossimo lavoro);
+- le **viste multiple**: più camere, una per vista CIGI (dopo DIS e HLA);
 - alcuni pacchetti: Collision Volume, Position Request, Environmental
   Conditions, i sensori, le traiettorie, la simbologia;
 - il meteo regionale, il mare e il terreno dell'host, sabbia e polvere;
