@@ -454,6 +454,8 @@ def refresh_download(url: str, path: str, *, update: bool, report: Callable[[str
         report(f"  {name}: sul server c'e' una versione nuova, la riscarico")
     else:
         report(f"  {name}: lo scarico")
+    # La cartella prima di tutto: la prima volta (dati\mare) non c'e' ancora.
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     # Un pezzo scaricato di una versione diversa non si continua: si ricomincia.
     part_info = path + ".part.info.json"
     if os.path.exists(path + ".part"):
@@ -462,7 +464,6 @@ def refresh_download(url: str, path: str, *, update: bool, report: Callable[[str
             os.remove(path + ".part")
     if remote is not None:
         _write_json(part_info, remote)
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     download(url, path)
     if remote is not None:
         _write_json(info_path, remote)

@@ -389,6 +389,14 @@ class Refresh(unittest.TestCase):
         self.assertTrue(self.fetch(), "cambiato sul server: si riscarica")
         self.assertEqual(self.downloads, 2)
 
+    def test_first_download_into_a_new_folder(self):
+        # La prima volta la cartella (dati\\mare) non esiste: si crea, prima di scriverci qualunque cosa.
+        self.path = os.path.join(self.folder, "dati", "mare", "water-polygons-split-4326.zip")
+        self.assertTrue(self.fetch())
+        self.assertTrue(os.path.exists(self.path))
+        self.assertTrue(os.path.exists(self.path + ".info.json"))
+        self.assertFalse(os.path.exists(self.path + ".part.info.json"))
+
     def test_no_update_and_offline(self):
         self.fetch()
         self.remote["etag"] = "\"v2\""
