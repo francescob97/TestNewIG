@@ -322,3 +322,15 @@ else()
 	target_compile_options(geoviews_tests PRIVATE -Wall -Wextra -Werror=shadow -O2)
 endif()
 add_test(NAME geoviews COMMAND geoviews_tests)
+
+# Materiali (i sensori): il formato .gmt, la tabella delle proprieta', la piramide bucata.
+add_executable(geomaterials_tests geomaterials_main.cpp)
+target_include_directories(geomaterials_tests PRIVATE ${GEOTILES_DIR}/Public ${GEOCORE_DIR}/Public)
+target_link_libraries(geomaterials_tests PRIVATE ZLIB::ZLIB)
+if (MSVC)
+	target_compile_options(geomaterials_tests PRIVATE /W4)
+else()
+	target_compile_options(geomaterials_tests PRIVATE -Wall -Wextra -Werror=shadow -O2)
+endif()
+add_test(NAME geomaterials COMMAND geomaterials_tests
+	${CMAKE_CURRENT_SOURCE_DIR}/../../Source/GeoTiles/TestData/materials_fixture.gmt)

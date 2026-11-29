@@ -89,6 +89,16 @@ public:
 	UPROPERTY(config, EditAnywhere, Category = "Georeference|Rebasing")
 	bool bMoveViewTargetOnRebase = true;
 
+	// --- Database -----------------------------------------------------------
+
+	/**
+	 * Un database da aprire all'inizio del Play (la cartella con database.json,
+	 * costruita da "geoworld database"): come scrivere geo.Database.Open nella
+	 * console. Vuoto: niente.
+	 */
+	UPROPERTY(config, EditAnywhere, Category = "Database")
+	FString DatabaseOnStart;
+
 	// --- Debug ------------------------------------------------------------
 
 	/** HUD di debug attivo all'avvio (equivale a "geo.Debug 1"). */

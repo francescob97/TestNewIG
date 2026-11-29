@@ -121,7 +121,19 @@ Il progetto `TestNewIG` e' un guscio vuoto: tutto il codice vive in
       in finestre loro (`geo.Cigi.ViewWindows`); il terreno scelto per tutte le
       viste insieme (vince la più esigente) *(`docs/viste-design.md`, prova:
       `docs/viste-verifica.md`, per chi impara: `docs/manuale/25-viste.md`)*.
-      Poi le istanze sincronizzate (più macchine)
+- [x] **Il database in due bat** — `scarica-database.bat` (i dati liberi: DEM
+      Copernicus, Sentinel-2 senza nuvole, OpenStreetMap, il mare, WorldCover;
+      rilanciato riscarica solo quello che è cambiato sul server) e
+      `costruisci-database.bat` (terreno, ortofoto, strade, acqua, vegetazione,
+      edifici, materiali; rilanciato rifà solo gli strati i cui dati sono
+      cambiati, con chi ci si appoggia). Profili: `esempio` (Golfo di Napoli),
+      `torino`, le regioni, `italia`, o un riquadro. In Unreal
+      `geo.Database.Open` (o Database On Start). Lo strato nuovo dei
+      **materiali** per i sensori: asfalto, tetti, acqua, roccia, sabbia... con
+      emissività, vicino infrarosso, inerzia termica, radar, ricavati dal
+      database stesso *(`docs/database-design.md`, prova:
+      `docs/database-verifica.md`, per chi impara: `docs/manuale/26-database.md`)*.
+      Poi i sensori in Unreal, e le istanze sincronizzate (più macchine)
 - [x] **Fase 8** — strade, ferrovie e piste da OpenStreetMap, dipinte da lontano e
       **3D da vicino** *(`docs/fase8-design.md`, prova: `docs/fase8-verifica.md`,
       strade 3D, transizioni morbide del terreno e flash: `docs/strade-3d.md`)*
@@ -267,7 +279,7 @@ la build unity (nomi che si scontrano, globali nascosti, include che arrivano
 da un altro file), metodi inesistenti chiamati sulle nostre classi, nomi che in
 Unreal sono macro (`PI`).
 
-1269 test C++ in totale (23 eseguibili), piu' 291 test Python della pipeline.
+1294 test C++ in totale (24 eseguibili), piu' 352 test Python della pipeline.
 
 **Dopo la prima prova su Torino** (materiale, scene Sentinel, prestazioni): `docs/prova-torino.md`.
 **Dopo la seconda** (troppi triangoli, RAM): `docs/prova-torino-2.md`.

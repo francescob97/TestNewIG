@@ -47,6 +47,8 @@ from . import fetchosm, roadclasses, vectorbuild, vectorformat
 from . import waterbuild, waterclasses, waterformat
 from . import vegbuild, vegclasses, vegformat
 from . import bldbuild, bldclasses, bldformat
+from . import matbuild, matclasses, matformat
+from . import dbbuild
 from .raster import (LevelGrid, level_grid_for_bbox, build_source_vrt, source_bounds_wgs84,
                      source_ground_resolution, check_level_is_feasible,
                      warp_and_convert_heights, reduce_level,
@@ -144,6 +146,16 @@ def command_build(args: argparse.Namespace) -> int:
         state.mark_complete("inventory", fingerprint, [vrt_path], source_info)
 
     west, south, east, north = source_info["boundsWgs84"]
+    if args.bbox:
+        # Solo l'area chiesta: le tile del Copernicus sono quadrati di un grado,
+        # e un'area di 30 km non deve costruirne novemila km2.
+        clip_west, clip_south, clip_east, clip_north = args.bbox
+        west, south = max(west, clip_west), max(south, clip_south)
+        east, north = min(east, clip_east), min(north, clip_north)
+        if west >= east or south >= north:
+            log(f"      --bbox {args.bbox} non tocca i sorgenti "
+                f"({source_info['boundsWgs84']})")
+            return 2
     centre_latitude = (south + north) / 2.0
 
     # ------------------------------------------------------------------
@@ -891,6 +903,82 @@ def command_inspect_vegetation(args: argparse.Namespace) -> int:
     return 0
 
 
+def command_build_materials(args: argparse.Namespace) -> int:
+    bbox = tuple(args.bbox) if args.bbox else None
+    try:
+        matbuild.build(output=args.output, terrain_root=args.terrain, bbox=bbox, worldcover=args.worldcover,
+                       roads_root=args.roads, buildings_root=args.buildings, water_root=args.water,
+                       name=args.name, level=args.level, min_level=args.min_level, jobs=args.jobs,
+                       force=args.force, report=log)
+    except (FileNotFoundError, RuntimeError, ValueError, KeyError) as error:
+        log(f"ERRORE: {error}")
+        return 1
+    return 0
+
+
+def command_verify_materials(args: argparse.Namespace) -> int:
+    try:
+        problems = matbuild.verify(args.output, report=log)
+    except (FileNotFoundError, ValueError) as error:
+        log(f"ERRORE: {error}")
+        return 1
+    return 0 if problems == 0 else 1
+
+
+def command_inspect_materials(args: argparse.Namespace) -> int:
+    import numpy as np
+    if args.at:
+        material, level = matbuild.material_at(args.tile, args.at[0], args.at[1])
+        item = matclasses.BY_ID[material]
+        log(f"lon {args.at[0]} lat {args.at[1]}: {item.name} ({item.description}), dalla tile del livello {level}")
+        log(f"  emissivita' {item.emissivity}, albedo {item.albedo}, vicino infrarosso {item.nir}, "
+            f"inerzia termica {item.thermal_inertia:.0f}, radar {item.radar_db} dB")
+        return 0
+    tile = matformat.read_tile(args.tile)
+    bounds = tiling.tile_bounds(tile.level, tile.x, tile.y)
+    log(f"tile      : livello {tile.level}, x={tile.x}, y={tile.y}"
+        + (f"  (uniforme: {matclasses.BY_ID[tile.uniform].name})" if tile.uniform is not None else ""))
+    log(f"bbox      : ovest {bounds.west:.6f}  sud {bounds.south:.6f}  "
+        f"est {bounds.east:.6f}  nord {bounds.north:.6f}")
+    counts = np.bincount(tile.materials.ravel(), minlength=matclasses.COUNT)
+    total = max(1, int(counts.sum()))
+    for item in matclasses.MATERIALS:
+        if counts[item.id]:
+            log(f"  {item.name:<11} {100.0 * counts[item.id] / total:5.1f}%  {item.description}")
+    return 0
+
+
+def command_database(args: argparse.Namespace) -> int:
+    if args.list_profiles:
+        for name, profile in dbbuild.PROFILES.items():
+            log(f"  {name:<11} {profile.description}")
+        log("  (o --bbox OVEST SUD EST NORD --osm-area REGIONE per un riquadro qualsiasi)")
+        return 0
+    if args.bbox:
+        if not args.osm_area:
+            log("ERRORE: con --bbox serve anche --osm-area (l'estratto OpenStreetMap che copre l'area: "
+                + ", ".join(sorted(fetchosm.AREAS)) + ")")
+            return 2
+        profile = dbbuild.Profile(args.profile or "personalizzato", "un riquadro scelto a mano", tuple(args.bbox),
+                                  args.osm_area, sea=not args.no_sea)
+    else:
+        if not args.profile or args.profile not in dbbuild.PROFILES:
+            log("ERRORE: scegli un profilo (" + ", ".join(dbbuild.PROFILES) + ") o --bbox. --list-profiles li descrive.")
+            return 2
+        profile = dbbuild.PROFILES[args.profile]
+        if args.no_sea:
+            profile = dbbuild.Profile(profile.name, profile.description, profile.bbox, profile.osm_area, sea=False,
+                                      imagery_area=profile.imagery_area, notes=profile.notes)
+    options = dbbuild.Options(
+        profile=profile, output=args.output or os.path.join("dataset", profile.name), data=args.data,
+        jobs=args.jobs, skip=tuple(args.skip), dem=args.dem, dem_vertical_crs=args.dem_vertical_crs,
+        imagery_input=args.imagery_input, year=args.year, months=tuple(args.months),
+        terrain_max_level=args.terrain_max_level, materials_level=args.materials_level,
+        bathymetry=args.bathymetry, update=not args.no_update)
+    return dbbuild.run(options, phase=args.phase, dry_run=args.dry_run, redo=tuple(args.redo), only=tuple(args.only),
+                       ignore_space=args.ignore_space)
+
+
 def command_build_buildings(args: argparse.Namespace) -> int:
     bbox = tuple(args.bbox) if args.bbox else None
     if bbox is None and not args.terrain:
@@ -1019,6 +1107,8 @@ def build_parser() -> argparse.ArgumentParser:
                        help="nome del dataset, finisce nel manifest")
     build.add_argument("--source-description", default="non dichiarata",
                        help="provenienza dei dati, finisce nel manifest")
+    build.add_argument("--bbox", nargs=4, type=float, metavar=("OVEST", "SUD", "EST", "NORD"),
+                       help="solo quest'area (default: tutta l'area dei sorgenti)")
     build.add_argument("--min-level", type=int, default=0)
     build.add_argument("--max-level", type=int, default=None,
                        help="default: il livello che eguaglia la risoluzione nativa del sorgente")
@@ -1266,6 +1356,77 @@ def build_parser() -> argparse.ArgumentParser:
     verify_bld = subparsers.add_parser("verify-buildings", help="controlla un dataset di edifici")
     verify_bld.add_argument("-o", "--output", required=True)
     verify_bld.set_defaults(func=command_verify_buildings)
+
+    build_mat = subparsers.add_parser(
+        "build-materials",
+        help="sensori: i materiali del suolo (asfalto, tetti, acqua, roccia...) da WorldCover e dagli strati del database")
+    build_mat.add_argument("--terrain", required=True, help="dataset del TERRENO: l'area, le quote, la pendenza")
+    build_mat.add_argument("--water", help="dataset dell'ACQUA: mare e acque interne con la riva che si disegna")
+    build_mat.add_argument("--roads", help="dataset delle STRADE: asfalto, sterrato, ferrovie, piste")
+    build_mat.add_argument("--buildings", help="dataset degli EDIFICI: i tetti")
+    build_mat.add_argument("--bbox", nargs=4, type=float, metavar=("OVEST", "SUD", "EST", "NORD"),
+                           help="quest'area invece di quella del terreno")
+    build_mat.add_argument("--worldcover", help="cartella (o file) WorldCover gia' scaricati: senza, si leggono dalla rete")
+    build_mat.add_argument("-o", "--output", required=True, help="cartella radice del dataset dei materiali")
+    build_mat.add_argument("--name", default="materiali")
+    build_mat.add_argument("--level", type=int, default=matbuild.DEFAULT_LEVEL,
+                           help=f"il livello piu' fine (default {matbuild.DEFAULT_LEVEL}: pixel da ~4,7 m)")
+    build_mat.add_argument("--min-level", type=int, default=matbuild.DEFAULT_MIN_LEVEL,
+                           help=f"il piu' grossolano (default {matbuild.DEFAULT_MIN_LEVEL}: tile da ~80 km)")
+    build_mat.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
+    build_mat.add_argument("--force", action="store_true", help="rifa' anche i blocchi gia' fatti")
+    build_mat.set_defaults(func=command_build_materials)
+
+    verify_mat = subparsers.add_parser("verify-materials", help="controlla un dataset dei materiali")
+    verify_mat.add_argument("-o", "--output", required=True)
+    verify_mat.set_defaults(func=command_verify_materials)
+
+    inspect_mat = subparsers.add_parser(
+        "inspect-materials", help="i materiali di una tile, o (con --at) il materiale in un punto di un dataset")
+    inspect_mat.add_argument("tile", help="una tile .gmt, o con --at la cartella del dataset")
+    inspect_mat.add_argument("--at", nargs=2, type=float, metavar=("LON", "LAT"))
+    inspect_mat.set_defaults(func=command_inspect_materials)
+
+    database = subparsers.add_parser(
+        "database",
+        help="TUTTO IN UN COMANDO: scarica e costruisce un database (terreno, ortofoto, strade, acqua, "
+             "vegetazione, edifici, materiali) per un profilo: esempio, torino, una regione, italia")
+    database.add_argument("profile", nargs="?", help="esempio, torino, nord-ovest, nord-est, centro, sud, sicilia, "
+                                                     "sardegna, italia (--list-profiles li descrive)")
+    database.add_argument("-o", "--output", help="la cartella del database (default dataset/<profilo>)")
+    database.add_argument("--data", default="dati", help="dove stanno (e si scaricano) i dati di partenza, condivisi "
+                                                       "fra i database (default dati)")
+    database.add_argument("--bbox", nargs=4, type=float, metavar=("OVEST", "SUD", "EST", "NORD"),
+                          help="un riquadro qualsiasi invece di un profilo (serve --osm-area)")
+    database.add_argument("--osm-area", choices=sorted(fetchosm.AREAS),
+                          help="con --bbox: l'estratto OpenStreetMap che copre l'area")
+    database.add_argument("--no-sea", action="store_true", help="l'area non tocca il mare (niente poligoni del mare)")
+    database.add_argument("--skip", nargs="+", default=[], choices=dbbuild.OPTIONAL_LAYERS,
+                          help="strati da non fare (il terreno c'e' sempre)")
+    database.add_argument("--dem", nargs="+", help="i TUOI DEM invece del Copernicus (glob, es. 'D:/tinitaly/*.tif')")
+    database.add_argument("--dem-vertical-crs", default=geoid.VERTICAL_CRS_EGM2008,
+                          help=f"il datum verticale dei tuoi DEM (default {geoid.VERTICAL_CRS_EGM2008}, EGM2008; "
+                               f"DTED: {geoid.VERTICAL_CRS_EGM96})")
+    database.add_argument("--imagery-input", nargs="+",
+                          help="le TUE ortofoto invece di Sentinel-2 (glob o @elenco.txt)")
+    database.add_argument("--year", type=int, default=2024, help="l'anno delle scene Sentinel-2 (default 2024)")
+    database.add_argument("--months", type=int, nargs="+", default=[6, 7, 8], help="i mesi (default 6 7 8)")
+    database.add_argument("--terrain-max-level", type=int, help="il livello piu' fine del terreno (default: dal DEM)")
+    database.add_argument("--materials-level", type=int, default=matbuild.DEFAULT_LEVEL,
+                          help=f"il livello piu' fine dei materiali (default {matbuild.DEFAULT_LEVEL})")
+    database.add_argument("--bathymetry", help="batimetria (EMODnet, GEBCO) per il fondale del mare")
+    database.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
+    database.add_argument("--phase", choices=sorted(dbbuild.PHASES), default="tutto",
+                          help="scarica: solo i dati di partenza (o quelli cambiati sul server); costruisci: solo gli "
+                               "strati (o quelli con ingressi cambiati); tutto (default): le due di fila")
+    database.add_argument("--no-update", action="store_true",
+                          help="non chiede al server se OpenStreetMap e il mare sono cambiati: usa quello che c'e'")
+    database.add_argument("--dry-run", action="store_true", help="solo il piano: cosa si scarica, quanto pesa, quanto disco")
+    database.add_argument("--redo", nargs="+", default=[], choices=dbbuild.STAGES, help="rifa' questi strati da capo")
+    database.add_argument("--only", nargs="+", default=[], choices=dbbuild.STAGES, help="fa solo questi stadi")
+    database.add_argument("--ignore-space", action="store_true", help="va avanti anche se lo spazio stimato non basta")
+    database.add_argument("--list-profiles", action="store_true", help="elenca i profili e basta")
+    database.set_defaults(func=command_database)
 
     build_stars = subparsers.add_parser(
         "build-stars", help="le stelle vere: dal catalogo di Yale (9.110 stelle, scaricato dal CDS) a un file .gst")

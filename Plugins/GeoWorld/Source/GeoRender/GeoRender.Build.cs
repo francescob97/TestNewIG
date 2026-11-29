@@ -35,5 +35,8 @@ public class GeoRender : ModuleRules
 		// Le viste in piu' (GeoViewsSubsystem) si mostrano in finestre di
 		// Slate: SWindow e SImage (Slate), il pennello (SlateCore).
 		PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore" });
+
+		// geo.Database.Open legge database.json (l'elenco degli strati).
+		PrivateDependencyModuleNames.AddRange(new string[] { "Json" });
 	}
 }

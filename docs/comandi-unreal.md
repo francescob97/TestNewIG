@@ -4,7 +4,7 @@
 > Non modificarlo a mano: i controlli statici (`CheckSourceDiscipline.sh`, regola 7)
 > dicono quando e' indietro. In Unreal lo stesso elenco lo da' `geo.Help`.
 
-**219 comandi** in 18 gruppi.
+**221 comandi** in 19 gruppi.
 
 ## Come si usano
 
@@ -56,6 +56,7 @@
 - [Il cielo](#il-cielo) — `geo.Sky.*`, 18 comandi
 - [La camera di volo](#la-camera-di-volo) — `geo.Fly.*`, 2 comandi
 - [Cigi](#cigi) — `geo.Cigi.*`, 9 comandi
+- [Database](#database) — `geo.Database.*`, 2 comandi
 - [Dis](#dis) — `geo.Dis.*`, 7 comandi
 - [Entities](#entities) — `geo.Entities.*`, 32 comandi
 - [Hla](#hla) — `geo.Hla.*`, 4 comandi
@@ -305,6 +306,13 @@ Solo in Play: velocita' proporzionale alla quota.
 | `geo.Cigi.Environment [0\|1]` | il cielo e il meteo seguono l'host (Celestial Sphere, Atmosphere, Weather Control). 0: restano i nostri. |
 | `geo.Cigi.LocalTime [0\|1]` | l'ora di Celestial Sphere e' locale (di serie no: UTC, come la ICD 3.3; alcuni host mandano quella locale). |
 
+## Database
+
+| Comando | Cosa fa |
+|---|---|
+| `geo.Database.Open <cartella>` | apre un database intero (geoworld database): terreno, ortofoto, strade, acqua, vegetazione, edifici. |
+| `geo.Database.Info [cartella]` | cosa c'e' in un database (di serie quello aperto): l'area, gli strati, quanto pesano. |
+
 ## Dis
 
 | Comando | Cosa fa |
@@ -416,6 +424,7 @@ Non sono di GeoWorld, ma la documentazione li usa spesso.
 | `Plugins/GeoWorld/Source/GeoCore/Private/GeoCoreModule.cpp` | 10 |
 | `Plugins/GeoWorld/Source/GeoEntities/Private/GeoEntitiesModule.cpp` | 48 |
 | `Plugins/GeoWorld/Source/GeoHla/Private/GeoHlaModule.cpp` | 4 |
+| `Plugins/GeoWorld/Source/GeoRender/Private/GeoDatabaseSubsystem.cpp` | 2 |
 | `Plugins/GeoWorld/Source/GeoRender/Private/GeoRenderModule.cpp` | 134 |
 | `Plugins/GeoWorld/Source/GeoRender/Private/GeoViewsSubsystem.cpp` | 11 |
 | `Plugins/GeoWorld/Source/GeoTiles/Private/GeoTilesModule.cpp` | 10 |

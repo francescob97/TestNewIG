@@ -335,6 +335,26 @@ class TestGeneratedDataset(unittest.TestCase):
             self.assertIn(f"{stage}  (gia' fatto, salto)", output,
                           f"lo stadio '{stage}' e' stato rieseguito inutilmente")
 
+    def test_bbox_builds_only_the_area(self):
+        """--bbox (lo usa geoworld database): solo l'area chiesta, non tutti i sorgenti."""
+        box = self.manifest["boundingBox"]
+        clip = (box["west"] + 0.25 * (box["east"] - box["west"]), box["south"] + 0.25 * (box["north"] - box["south"]),
+                box["east"] - 0.25 * (box["east"] - box["west"]), box["north"] - 0.25 * (box["north"] - box["south"]))
+        with tempfile.TemporaryDirectory() as directory:
+            clipped = os.path.join(directory, "ritagliato")
+            run_step([sys.executable, os.path.join(PIPELINE_DIR, "run.py"), "build",
+                      "-i", os.path.join(self.source_dir, "*.tif"), "-o", clipped,
+                      "--vertical-crs", VERTICAL_CRS, "--bbox", *[repr(value) for value in clip],
+                      "--min-level", "9", "--max-level", "11", "--jobs", "1"],
+                     "la pipeline con --bbox")
+            document = manifest_module.read_manifest(clipped)
+            got = document["boundingBox"]
+            for key, value in zip(("west", "south", "east", "north"), clip):
+                self.assertAlmostEqual(got[key], value, places=9, msg=key)
+            full_tiles = len(manifest_module.read_level_index(self.dataset_dir, 11))
+            clipped_tiles = len(manifest_module.read_level_index(clipped, 11))
+            self.assertLess(clipped_tiles, full_tiles)
+
     def test_deleted_tiles_are_regenerated_and_the_others_are_not(self):
         """
         Simula un'interruzione: si cancellano alcune tile e si rilancia. Devono

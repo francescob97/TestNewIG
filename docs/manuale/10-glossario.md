@@ -82,6 +82,12 @@ per fare prima. Fa scontrare le funzioni omonime nei namespace anonimi. (1)
 
 **Catenaria** — la curva di un filo appeso fra due punti: `z = a · cosh(x / a)`, con `a` = tensione orizzontale / peso al metro. Non è una parabola (lo è quasi, se il filo è teso). Dati gli estremi e la lunghezza, o la freccia, `a` si trova con qualche passo di Newton. I cavi dei modelli sono catenarie. (21)
 
+**Database (GeoWorld)** — i sette strati di un'area (terreno, ortofoto, strade, acqua, vegetazione, edifici, materiali) in una cartella con `database.json`; si scarica e si costruisce con due bat, si apre con `geo.Database.Open`. (26)
+
+**Emissività** — quanto una superficie irraggia nell'infrarosso termico rispetto a un corpo nero alla stessa temperatura: acqua e vegetazione ~0,98, lamiera ~0,35 (sembra fredda: riflette il cielo). (26)
+
+**ETag** — l'impronta di un file che un server HTTP dà nell'intestazione: se non cambia, il file è lo stesso. Con Last-Modified, serve a riscaricare solo quello che è cambiato. (26)
+
 **Falsi colori** — un'immagine in cui il colore dice un numero (qui la temperatura), non il colore vero: la tavolozza "ferro" delle termocamere va dal nero (freddo) al bianco (caldo) per viola, rosso, arancio, giallo. `geo.Entities.ThermalView`. (21)
 
 **Catabatica** — l'aria fredda che la notte scivola giù per i pendii: pochi metri di spessore, un paio di m/s, si raccoglie nei fondovalle. (14)
@@ -235,6 +241,8 @@ che nessuno usa più. Vede solo i riferimenti che conosce. (1)
 
 **Image Generator (IG)** — il visualizzatore di un simulatore: riceve lo stato del mondo e lo disegna. È il motivo per cui il progetto si chiama TestNewIG. (20)
 
+**Impronta degli ingressi** — per ogni strato del database: i file che usa (nome, dimensione, data), le opzioni e la generazione degli strati sotto. Uguale: lo strato si salta; diversa: si rifà da capo. (26)
+
 **Indice di colore (B−V)** — quanto una stella e' piu' luminosa nel blu che nel giallo: 0 bianco-azzurra (Vega), 0,65 il sole, 1,85 arancione (Betelgeuse). Ne viene la temperatura e il colore. (18)
 
 **Gelicidio** — pioggia che arriva liquida su un suolo sotto zero e gela al contatto, coprendolo di vetrato. Nel modello: pioggia imposta con il gelo. (15)
@@ -270,6 +278,8 @@ puro è così, per non dover esportare simboli dalle DLL. (0, 1)
 
 **Horizon culling** — scartare ciò che sta oltre la curvatura della Terra. Oggi sul rettangolo della tile nello spazio scalato. (5, 11)
 
+**Inerzia termica** — √(k ρ c): quanto una superficie resiste a cambiare temperatura. Il mare tantissima (un grado fra giorno e notte), la sabbia e la neve poca. (26)
+
 **IVE / OSGB** — i formati binari interni di OpenSceneGraph: cambiano con la versione della libreria. Si convertono con `osgconv modello.ive modello.flt`. (21)
 
 **Indice** (`index.bin`) — per ogni livello, l'elenco delle tile esistenti con
@@ -297,6 +307,8 @@ più tempo. (4)
 **Large World Coordinates** (LWC) — in Unreal 5, `FVector` in `double`. Nei
 materiali la posizione nel mondo è LWC (due float): un nodo Custom la vuole come
 float normale, e per questo passa da un nodo `TruncateLWC`. (1, 2, 13)
+
+**Materiale (sensori)** — di che cosa è fatto il suolo in un punto (asfalto, tetto di lamiera, mare, bosco...), con le proprietà che servono all'infrarosso, ai visori notturni e al radar. Strato `.gmt`, dal database stesso. (26)
 
 **Memoria condivisa** — una zona di memoria con un nome, che due programmi vedono insieme. Il trasporto più semplice per le entità: niente rete, niente protocollo (`Entities/SharedMemoryFormat.h`, nome `GeoWorldEntities`). (20)
 
@@ -404,6 +416,8 @@ sua coordinata. (7)
 **Pierson-Moskowitz** — lo spettro di un mare "completamente sviluppato" (1964): dal vento U dà l'altezza significativa Hs = 0,21·U²/g e la lunghezza d'onda di picco. Da lì si scelgono le onde. (13)
 
 **Pin** — marcare una tile della cache come "non sfrattabile". (4)
+
+**Piramide bucata** — una piramide di tile in cui quelle uniformi non si scrivono: nella madre il loro quarto ha lo stesso valore. Il punto lo dice la tile più fine che c'è. (26)
 
 **Plugin** — un pacchetto di codice e contenuti riutilizzabile. (1)
 
@@ -592,6 +606,8 @@ collector. (1)
 
 **UpdateTextureRegions** — riscrive i pixel di una texture esistente: l'oggetto resta lo stesso, quindi chi lo usa non va avvisato. La copia la fa il render thread più tardi: i dati vanno tenuti vivi fino ad allora. Così si aggiorna la grandine posata. (15)
 
+**Vicino infrarosso** (NIR) — la luce appena oltre il rosso (~700-1000 nm), quella dei visori notturni: la clorofilla la riflette molto (gli alberi sono chiari), l'asfalto poco. (26)
+
 **Vista (CIGI)** — un punto di vista attaccato a un'entità con uno spostamento e degli angoli (View Control) e un campo visivo (View Definition). GeoWorld ci mette la camera, nello stesso frame dell'entità. (22)
 
 **Vento di gradiente** — il vento sopra lo strato limite, che non sente il suolo. Con 10 m/s alla stazione meteo è ~17 m/s. (14)
@@ -682,6 +698,7 @@ il primo comando da provare quando non si vede niente. (6)
 | `Public/Tiles/WaterTileFormat.h` | formato `.gwa`, indice e geoide dell'acqua |
 | `Public/Streaming/GeoWaterDataset.h`, `GeoWaterStreamingSubsystem.h` | dataset e streaming dell'acqua |
 | `Public/Tiles/VegetationClasses.h`, `VegetationTileFormat.h` | classi della copertura del suolo, formato `.gvg` e indice |
+| `Public/Tiles/MaterialClasses.h`, `MaterialTileFormat.h` | i materiali per i sensori (le proprietà fisiche), formato `.gmt`, indice, piramide bucata |
 | `Public/Streaming/GeoVegetationDataset.h`, `GeoVegetationStreamingSubsystem.h` | dataset e streaming della vegetazione |
 | `Public/Tiles/BuildingClasses.h`, `BuildingTileFormat.h` | classi, tetti, flag degli edifici, formato `.gbd` e indice |
 | `Public/Streaming/GeoBuildingDataset.h`, `GeoBuildingStreamingSubsystem.h` | dataset e streaming degli edifici |
@@ -729,6 +746,7 @@ il primo comando da provare quando non si vede niente. (6)
 | `Public/Roads/GeoStreetLightsSubsystem.h` | i lampioni in Unreal: celle, punti luce, pali, luci vere |
 | `Public/GeoPositionHudSubsystem.h` | le stampe della posizione |
 | `Public/Views/ViewChannels.h` | più viste (puro): il frustum fuori asse, la proiezione di Unreal, i canali affiancati, lo specchietto, la vista di un canale per la selezione |
+| `Public/GeoDatabaseSubsystem.h` | `geo.Database.Open`: un database intero da `database.json`, e Database On Start |
 | `Public/GeoViewsSubsystem.h` | le viste in più in Unreal: SceneCapture, finestre, i tre modi, l'esposizione; comandi `geo.Views.*` |
 | `Private/GeoRenderModule.cpp` | comandi `geo.Lod.*`, `geo.Terrain.*`, `geo.Imagery.*`, `geo.Roads.*`, `geo.Lights.*`, `geo.Water.*`, `geo.Weather.*`, `geo.Hud`, `geo.Fly*` |
 | `Private/**/*.cpp` | le implementazioni |
@@ -822,14 +840,17 @@ il primo comando da provare quando non si vede niente. (6)
 | `geoworld/waterclasses.py`, `waterformat.py`, `waterbuild.py` | la pipeline dell'acqua |
 | `geoworld/vegclasses.py`, `vegformat.py`, `vegbuild.py` | la pipeline della vegetazione (ESA WorldCover) |
 | `geoworld/bldclasses.py`, `bldformat.py`, `bldbuild.py` | la pipeline degli edifici (OpenStreetMap) |
+| `geoworld/matclasses.py`, `matformat.py`, `matbuild.py` | i materiali per i sensori: regole e proprietà, formato `.gmt`, costruzione dal database |
+| `geoworld/dbbuild.py` | `geoworld database`: i profili, il piano, le due fasi, scaricare e ricostruire solo quello che è cambiato |
 | `geoworld/starbuild.py` | le stelle vere (il catalogo di Yale) |
 | `geoworld/entitygen.py` | il generatore finto di entità in memoria condivisa (`demo-entities`) |
 | `geoworld/cigi.py` | un host CIGI finto (`demo-cigi`) e la seconda scrittura dei pacchetti |
 | `geoworld/dis.py` | una rete DIS finta (`demo-dis`) e la terza scrittura delle PDU |
 | `geoworld.bat`, `geoworld.sh` | la pipeline senza installazione (prepara l'ambiente la prima volta) |
+| `scarica-database.bat`, `costruisci-database.bat` | **il database intero** in due doppi clic: scarica (o aggiorna), costruisce (o ricostruisce quello che è cambiato) |
 | `costruisci-dted.bat`, `costruisci-vegetazione.bat`, `costruisci-edifici.bat` | i doppi clic: terreno, alberi, edifici |
 | `geoworld/modelconvert.py` | `convert-models`: i modelli chiusi in `.flt` e `.glb` (osgconv, FBX2glTF, Blender) |
-| `tests/*.py` | 291 test |
+| `tests/*.py` | 352 test |
 
 ### Documenti
 

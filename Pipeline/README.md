@@ -76,6 +76,58 @@ Note per Windows, in ogni caso:
   centinaia di migliaia di file piccoli. Vale la pena escludere la cartella di
   output.
 
+## Un database intero: `scarica-database.bat` e `costruisci-database.bat`
+
+Due doppi clic, e si puo' andare via: dopo il profilo non chiedono niente.
+
+1. **`scarica-database.bat`**: elenca i profili e chiede quale (Invio =
+   l'ultimo usato; la prima volta `esempio`, il Golfo di Napoli). Scarica in
+   `Pipeline\dati` il DEM Copernicus, le scene Sentinel-2 senza nuvole,
+   l'estratto OpenStreetMap, i poligoni del mare, WorldCover. **Rilanciarlo
+   aggiorna**: riscarica solo quello che sul server e' cambiato (OpenStreetMap e
+   il mare ogni giorno; il resto non cambia).
+2. **`costruisci-database.bat`**: costruisce in `Pipeline\dataset\<profilo>`
+   terreno, ortofoto, strade, acqua, vegetazione, edifici e materiali (i
+   sensori), li verifica, scrive `database.json` e mette negli appunti il
+   comando per Unreal. **Rilanciarlo** rifa' solo gli strati i cui dati sono
+   cambiati (un OpenStreetMap nuovo: strade, acqua, edifici, materiali), e
+   salta gli altri.
+3. In Unreal (Play), console: `geo.Database.Open "<cartella>"` (e' negli
+   appunti). Per aprirlo a ogni Play: Project Settings, Plugins, GeoWorld,
+   Database On Start.
+
+Profili: `esempio`, `torino`, `nord-ovest`, `nord-est`, `centro`, `sud`,
+`sicilia`, `sardegna`, `italia` (`geoworld database --list-profiles`). Interrotti,
+si rilanciano uguali e riprendono. Da riga di comando, con le opzioni:
+
+```bat
+scarica-database italia --skip ortofoto          :: senza ortofoto (le piu' pesanti)
+costruisci-database italia --skip ortofoto
+geoworld database esempio --dry-run              :: solo il piano: cosa scarica, quanto disco
+geoworld database esempio --phase scarica        :: = scarica-database
+geoworld database esempio --phase costruisci     :: = costruisci-database
+geoworld database esempio --redo strade          :: rifa' uno strato da capo (e chi ci si appoggia)
+geoworld database esempio --dem "D:/tinitaly/*.tif"            :: i tuoi DEM al posto del Copernicus
+geoworld database roma --bbox 12.35 41.78 12.65 42.00 --osm-area centro   :: un riquadro qualsiasi
+```
+
+Le decisioni sono in `docs/database-design.md`; come provarlo in
+`docs/database-verifica.md`.
+
+### I materiali (i sensori)
+
+```bat
+geoworld build-materials --terrain dataset/t --water dataset/a --roads dataset/s --buildings dataset/e -o dataset/m
+geoworld verify-materials -o dataset/m
+geoworld inspect-materials dataset/m --at 14.2681 40.8518      :: il materiale in un punto
+```
+
+Che cosa c'e' in ogni punto per un sensore (asfalto, tetti di tegole, piani o
+di lamiera, mare, acqua dolce, roccia, sabbia, bosco...), con le proprieta'
+dell'infrarosso, del vicino infrarosso e del radar: da WorldCover e dagli
+strati del database (`geoworld/matclasses.py` spiega le regole). Lo fa da solo
+`costruisci-database`.
+
 ## I tuoi DTED in un colpo: `costruisci-dted.bat`
 
 Doppio clic su `costruisci-dted.bat` (o trascinaci sopra la cartella dei `.dt2`):

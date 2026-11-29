@@ -62,6 +62,7 @@ Due convenzioni tipografiche:
 | 23 | `23-dis.md` | Fase 7, DIS — Una rete senza capo: le PDU e tre scritture degli stessi byte (open-dis compreso), gli angoli rispetto a ECEF, le parti in radianti, l'accelerazione negli assi del corpo (il teorema del trasporto), l'orologio di ogni simulatore, il battito e i 12 secondi, l'aspetto, gli spari; pubblicare la camera quando chi ascolta sbaglierebbe troppo |
 | 24 | `24-hla.md` | Fase 7, HLA — Parlare attraverso un intermediario: l'RTI e il modulo che si compila anche senza, il gateway DIS↔HLA, la codifica con gli allineamenti (Spatial), gli attributi che arrivano a pezzi, l'oggetto e il suo nome, il federato evocato, pubblicare solo Spatial |
 | 25 | `25-viste.md` | Più viste — I canali di un simulatore: il frustum fuori asse e la matrice di Unreal (Z invertita, infinito, vettori riga), i canali che combaciano nello spazio, nel tempo e nella luce, gli assi girati come `FRotator`, lo specchietto che gira l'immagine, il terreno scelto per tutte le viste, i tre modi (occhio, mondo, punto fisso), le viste di CIGI, il costo |
+| 26 | `26-database.md` | Il database — Da dati liberi a un mondo con due bat: le fonti, i profili, scaricare solo quello che è cambiato (ETag, Last-Modified), ricostruire solo gli strati toccati (l'impronta degli ingressi e la generazione), il terreno ritagliato sull'area; i materiali per i sensori (emissività, vicino infrarosso, inerzia termica, radar) ricavati dal database stesso, la piramide bucata |
 
 Tutti i comandi della console di Unreal, con la spiegazione di ognuno, sono in
 `docs/comandi-unreal.md` (generato dal codice; in Unreal: `geo.Help`).
@@ -70,7 +71,8 @@ La Fase 7 (entità, CIGI, DIS, HLA) ha il primo pezzo (capitolo 20: lo strato
 puro, la memoria condivisa, il modulo `GeoEntities`), i modelli dai file
 (capitolo 21: formati, animazioni, articolazioni, termica, collisioni, danno,
 luci), CIGI (capitolo 22), DIS (capitolo 23) e HLA (capitolo 24). Le viste
-multiple (più camere, i canali) sono nel capitolo 25. Il programma dalla Fase 8 alla 12 (strade, acqua,
+multiple (più camere, i canali) sono nel capitolo 25; il database intero (due bat,
+i materiali per i sensori) nel 26. Il programma dalla Fase 8 alla 12 (strade, acqua,
 edifici, vegetazione, atmosfera) è nella sezione 0 di `docs/fase8-design.md`.
 
 Il capitolo 11 è arrivato dopo le sei fasi e **cambia** alcune scelte dei
