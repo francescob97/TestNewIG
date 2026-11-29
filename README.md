@@ -279,7 +279,7 @@ la build unity (nomi che si scontrano, globali nascosti, include che arrivano
 da un altro file), metodi inesistenti chiamati sulle nostre classi, nomi che in
 Unreal sono macro (`PI`).
 
-1294 test C++ in totale (24 eseguibili), piu' 352 test Python della pipeline.
+1294 test C++ in totale (24 eseguibili), piu' 358 test Python della pipeline.
 
 **Dopo la prima prova su Torino** (materiale, scene Sentinel, prestazioni): `docs/prova-torino.md`.
 **Dopo la seconda** (troppi triangoli, RAM): `docs/prova-torino-2.md`.

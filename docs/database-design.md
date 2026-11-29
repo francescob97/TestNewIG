@@ -109,14 +109,38 @@ l'ora, che a due rifacimenti nello stesso secondo darebbe lo stesso numero).
 La costruzione non scarica: se manca un dato si ferma e dice di lanciare la
 fase `scarica`.
 
-### 4.3 Il piano
+### 4.3 In parallelo
+
+Gli stadi che non si aspettano girano **insieme** (`--parallel`, di serie 3),
+ognuno in un processo suo con il suo registro (`log_<stadio>.txt` nella
+cartella del database; a schermo, ogni minuto, una riga con chi sta girando e
+l'ultima cosa che ha detto):
+
+```
+scarica:     dem   osm   mare   worldcover   immagini        (nessuno aspetta nessuno)
+costruisci:  terreno   ortofoto   strade                     (subito)
+             acqua   vegetazione   edifici                   (appena c'e' il terreno)
+             materiali                                       (dopo terreno, acqua, strade, edifici)
+             verifica, manifest                              (alla fine)
+```
+
+I processori (`--jobs`, di serie tutti) si dividono fra gli stadi che partono
+insieme; ogni stadio li usa anche al suo interno (il taglio delle tile, i
+blocchi dei materiali). Se uno stadio fallisce, gli altri vanno avanti, tranne
+quelli che si appoggiano su di lui; rilanciando si rifà solo quello che manca.
+Lo stato (`stato.json`) lo scrive solo il processo principale. Con poca RAM e
+aree grandi (l'Italia: edifici e acqua leggono tutti e due l'estratto intero)
+meglio `--parallel 2`; `--parallel 1` è il modo di prima, uno alla volta e
+tutto a schermo.
+
+### 4.4 Il piano
 
 Prima di tutto, sempre: l'area, cosa si scarica e quanto pesa (stime: le
 dimensioni vere le dicono i server durante lo scaricamento), quanto disco
 servirà, controllato sulla cartella dei dati e su quella del database (anche
 su dischi diversi). `--dry-run` si ferma lì.
 
-### 4.4 Il terreno solo dell'area
+### 4.5 Il terreno solo dell'area
 
 Le tile del Copernicus sono quadrati di un grado: per i 35 x 21 km
 dell'esempio, il quadrato intero sarebbe 9000 km². Il comando `build` ha ora

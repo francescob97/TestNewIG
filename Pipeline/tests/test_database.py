@@ -333,15 +333,17 @@ class Run(unittest.TestCase):
         options = options_for(self.folder)
         self.fail_at = "acqua"
         self.assertEqual(self.run_db(options), 1)
-        self.assertEqual(self.calls[-1], "acqua")
+        self.assertIn("acqua", self.calls)
+        self.assertIn("vegetazione", self.calls, "chi non dipende dall'acqua va avanti lo stesso")
+        self.assertIn("edifici", self.calls)
+        self.assertNotIn("materiali", self.calls, "i materiali si appoggiano sull'acqua: aspettano")
+        self.assertNotIn("verifica", self.calls)
         self.calls.clear()
         self.fail_at = None
         self.assertEqual(self.run_db(options, phase="costruisci"), 0)
-        self.assertEqual(self.calls[0], "acqua", "si riparte dallo strato fallito")
-        self.assertNotIn("terreno", self.calls)
+        self.assertEqual(self.calls, ["acqua", "materiali", "verifica"], "si rifa' solo quello che manca")
         self.assertTrue(os.path.exists(os.path.join(options.path("acqua"), "vecchio.bin")),
                         "lo strato interrotto si riprende, non si cancella")
-        self.assertIn("verifica", self.calls, "la verifica si rifa' sempre")
 
     def test_redo_and_only(self):
         options = options_for(self.folder)
@@ -356,6 +358,96 @@ class Run(unittest.TestCase):
         self.run_db(options)
         other = dbbuild.Options(profile=dbbuild.PROFILES["torino"], output=options.output, data=options.data)
         self.assertEqual(self.run_db(other), 2)
+
+
+class FakeProcess:
+    """Uno stadio che finisce dopo qualche controllo, come un processo vero."""
+
+    def __init__(self, test, stage, options):
+        self.test, self.stage, self.polls = test, stage, 0
+        test.started.append((stage, options.jobs, tuple(sorted(test.running))))
+        test.running.add(stage)
+        test.max_running = max(test.max_running, len(test.running))
+        self.log_path = None
+
+    def poll(self):
+        self.polls += 1
+        if self.polls < 3:
+            return None
+        self.test.running.discard(self.stage)
+        if self.stage == "dem":
+            create_downloads(self.test.options)
+        if self.stage in dbbuild.LAYERS:
+            os.makedirs(self.test.options.path(self.stage), exist_ok=True)
+            with open(os.path.join(self.test.options.path(self.stage), "manifest.json"), "w") as handle:
+                handle.write("{}")
+        return 0
+
+
+class Parallel(unittest.TestCase):
+    """Lo scheduler: fino a N stadi insieme, le dipendenze rispettate, i processori divisi."""
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.options = options_for(self.folder)
+        self.options.jobs = 12
+        self.started, self.running, self.max_running = [], set(), 0
+        saved = dict(dbbuild.STAGE_FUNCTIONS)
+        self.addCleanup(lambda: (dbbuild.STAGE_FUNCTIONS.clear(), dbbuild.STAGE_FUNCTIONS.update(saved)))
+        dbbuild.STAGE_FUNCTIONS["manifest"] = lambda options, report: None
+
+    def tearDown(self):
+        shutil.rmtree(self.folder)
+
+    def run_parallel(self, phase, parallel=3):
+        launcher = lambda stage, options, report: FakeProcess(self, stage, options)  # noqa: E731
+        return dbbuild.run(self.options, phase=phase, parallel=parallel, launcher=launcher, ignore_space=True,
+                           online_plan=False, status_seconds=0.0, poll_seconds=0.001, report=lambda _: None)
+
+    def test_downloads_together(self):
+        self.assertEqual(self.run_parallel("scarica"), 0)
+        self.assertEqual(self.max_running, 3, "tre scaricamenti insieme")
+        self.assertEqual([stage for stage, _, _ in self.started], list(dbbuild.DOWNLOAD_STAGES))
+        self.assertEqual(self.started[0][1], 4, "12 processori divisi fra i tre che partono insieme")
+
+    def test_build_respects_dependencies(self):
+        self.run_parallel("scarica")
+        self.started.clear()
+        self.assertEqual(self.run_parallel("costruisci"), 0)
+        order = [stage for stage, _, _ in self.started]
+        self.assertEqual(order[:3], ["terreno", "ortofoto", "strade"], "i tre che non aspettano nessuno partono insieme")
+        when = {stage: running for stage, _, running in self.started}
+        self.assertNotIn("terreno", when["acqua"] + when["vegetazione"] + when["edifici"],
+                         "acqua, vegetazione, edifici partono solo dopo il terreno")
+        for upstream in ("terreno", "acqua", "strade", "edifici"):
+            self.assertNotIn(upstream, when["materiali"], f"i materiali aspettano {upstream}")
+        self.assertEqual(when["verifica"], (), "la verifica parte quando tutti gli strati sono finiti")
+        self.assertLessEqual(self.max_running, 3)
+
+    def test_one_at_a_time(self):
+        self.run_parallel("scarica", parallel=1)
+        self.assertEqual(self.max_running, 1)
+        self.assertEqual(self.started[0][1], 12, "da solo, tutti i processori")
+
+    def test_options_travel_to_the_stage_process(self):
+        back = dbbuild.options_from_json(dbbuild.options_to_json(self.options))
+        self.assertEqual(back, self.options)
+        self.assertIsInstance(back.profile.bbox, tuple)
+
+    def test_stage_process_entry(self):
+        calls = []
+        dbbuild.STAGE_FUNCTIONS["strade"] = lambda options, report: calls.append(options.profile.name)
+        path = os.path.join(self.folder, "opzioni.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(dbbuild.options_to_json(self.options))
+        self.assertEqual(cli.main(["database", "--run-stage", "strade", "--options-file", path]), 0)
+        self.assertEqual(calls, ["esempio"])
+
+        def broken(options, report):
+            raise dbbuild.StageFailed("rotto")
+
+        dbbuild.STAGE_FUNCTIONS["strade"] = broken
+        self.assertEqual(cli.main(["database", "--run-stage", "strade", "--options-file", path]), 1)
 
 
 class Refresh(unittest.TestCase):

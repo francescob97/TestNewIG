@@ -20,6 +20,9 @@ rem  RILANCIARLO E' SICURO, ed e' il modo di aggiornare: riscarica solo quello
 rem  che sul server e' cambiato (OpenStreetMap e il mare cambiano ogni giorno;
 rem  DEM, WorldCover e le scene di un anno no). Interrotto? Rilancialo: riprende.
 rem  Non chiede niente dopo il profilo: si puo' lanciare e andare via.
+rem  Gli stadi indipendenti vanno in parallelo (tre alla volta: --parallel N
+rem  per cambiarlo, --parallel 1 per uno alla volta); i dettagli di ognuno
+rem  in dataset\<profilo>\log_<stadio>.txt.
 rem
 rem  Usa geoworld.bat: la prima volta prepara anche l'ambiente (5-15 minuti).
 rem

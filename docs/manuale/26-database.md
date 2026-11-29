@@ -81,6 +81,14 @@ Perché una generazione e non l'ora? Due rifacimenti nello stesso secondo
 avrebbero la stessa ora, e chi sta sopra non se ne accorgerebbe: i test lo
 hanno trovato.
 
+Ed è anche il modo di andare **in parallelo**: dal grafo delle dipendenze si
+vede chi può partire insieme. Le ortofoto e le strade non aspettano nessuno;
+acqua, vegetazione ed edifici aspettano solo il terreno; i materiali tutti.
+Lo scheduler fa partire fino a tre stadi insieme, ognuno in un processo suo (in
+Python i thread non lavorano in parallelo sul calcolo), e divide i processori
+fra loro. Lo stato lo scrive uno solo, il processo principale: due processi che
+scrivono lo stesso file si cancellerebbero il lavoro a vicenda.
+
 ---
 
 ## 26.4 Il terreno solo dell'area

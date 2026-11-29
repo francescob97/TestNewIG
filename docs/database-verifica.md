@@ -5,7 +5,7 @@
 
 ## 0. Cosa è già provato qui, senza rete e senza GDAL
 
-**Python** (`tests/test_materials.py`, 27 test; `tests/test_database.py`, 33):
+**Python** (`tests/test_materials.py`, 27 test; `tests/test_database.py`, 39):
 
 - la tabella dei materiali uguale a quella del C++ (l'enum e ogni proprietà);
   il formato `.gmt` uguale (costanti, fixture); le regole: la roccia ripida o
@@ -23,7 +23,11 @@
   cartella condivisa ne ha altre), la ripresa dopo un errore, un nuovo
   OpenStreetMap che rifà strade, acqua, edifici e materiali (e non il resto),
   un nuovo DEM che rifà tutto quello che sta sul terreno, `--redo`, una
-  cartella con un altro database che si rifiuta; il riscaricamento solo di ciò
+  cartella con un altro database che si rifiuta; lo scheduler (al massimo
+  N stadi insieme, acqua, vegetazione ed edifici solo dopo il terreno, i
+  materiali dopo tutti, la verifica alla fine, i processori divisi, chi non
+  dipende da uno stadio fallito va avanti), le opzioni passate al processo
+  dello stadio; il riscaricamento solo di ciò
   che è cambiato (stessa versione: no; versione nuova: sì; senza rete o con
   `--no-update`: si tiene quello che c'è; un pezzo scaricato di una versione
   vecchia si butta).
@@ -45,7 +49,28 @@ letta dall'indice senza aprire il file).
 WorldCover, i download, il terreno con `--bbox`: per quest'ultimo c'è un test
 in `test_dataset.py` che da te gira).
 
-## 1. Stasera: l'esempio (Golfo di Napoli)
+## 1. Dove finisce che cosa
+
+```
+Pipeline\dati\                        gli SCARICATI, condivisi fra tutti i database
+    copernicus\                        il DEM, una tile per grado
+    osm\                               italy\...-latest.osm.pbf (e .info.json: la versione)
+    mare\                              water-polygons-split-4326.zip
+    worldcover\                        ESA_WorldCover_..._Map.tif, uno per 3 gradi
+    sentinel\<profilo>_<anno>_m6-7-8\   le scene senza nuvole e ordine_scene.txt
+    ultimo_profilo.txt                 quello che i bat propongono con Invio
+
+Pipeline\dataset\<profilo>\            il DATABASE COSTRUITO (es. dataset\nord-ovest)
+    terreno\ ortofoto\ strade\ acqua\ vegetazione\ edifici\ materiali\
+    database.json                      quello che legge geo.Database.Open
+    LEGGIMI.txt, ATTRIBUZIONI.txt
+    stato.json                         cosa e' fatto, con che dati
+    log.txt, log_<stadio>.txt          il registro generale e quello di ogni stadio
+```
+
+(Le cartelle si cambiano con `--data` e `-o`, anche su un altro disco.)
+
+## 2. Stasera: l'esempio (Golfo di Napoli)
 
 Dalla cartella `Pipeline`:
 
@@ -67,8 +92,11 @@ Dalla cartella `Pipeline`:
    cambiato sul server e si riscarica; poi `costruisci-database.bat` rifà
    strade, acqua, edifici e materiali, e lascia il resto.
 
-Se qualcosa si ferma: l'errore è a schermo e in `dataset\esempio\log.txt`;
-rilanciare riprende dallo stadio dove era.
+Gli stadi indipendenti girano insieme (tre alla volta, `--parallel`): a
+schermo ogni minuto una riga con chi gira; i dettagli di ognuno in
+`dataset\esempio\log_<stadio>.txt`. Se qualcosa si ferma, le ultime righe
+del suo registro vengono a schermo; gli altri stadi vanno avanti, e
+rilanciare rifà solo quello che manca.
 
 ### I materiali (i sensori)
 
@@ -82,7 +110,7 @@ geoworld inspect-materials dataset\esempio\materiali --at 14.2000 40.7900   :: i
 geoworld inspect-materials dataset\esempio\materiali\14\<x>\<y>.gmt         :: le percentuali di una tile
 ```
 
-## 2. L'Italia
+## 3. L'Italia
 
 ```bat
 scarica-database italia
@@ -95,7 +123,7 @@ strati). Ci vogliono **giorni**, soprattutto per le ortofoto e gli edifici.
 Interrompere e rilanciare è sicuro, in tutte e due le fasi. Si può
 cominciare senza le ortofoto (`--skip ortofoto`) e aggiungerle dopo.
 
-## 3. Rischi (scritto senza GDAL e senza rete)
+## 4. Rischi (scritto senza GDAL e senza rete)
 
 | Dove | Rischio |
 |---|---|

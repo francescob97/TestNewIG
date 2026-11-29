@@ -850,7 +850,7 @@ il primo comando da provare quando non si vede niente. (6)
 | `scarica-database.bat`, `costruisci-database.bat` | **il database intero** in due doppi clic: scarica (o aggiorna), costruisce (o ricostruisce quello che è cambiato) |
 | `costruisci-dted.bat`, `costruisci-vegetazione.bat`, `costruisci-edifici.bat` | i doppi clic: terreno, alberi, edifici |
 | `geoworld/modelconvert.py` | `convert-models`: i modelli chiusi in `.flt` e `.glb` (osgconv, FBX2glTF, Blender) |
-| `tests/*.py` | 352 test |
+| `tests/*.py` | 358 test |
 
 ### Documenti
 

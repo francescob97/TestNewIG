@@ -855,8 +855,151 @@ class _Tee:
 # =============================================================================
 
 
+# =============================================================================
+#  Le dipendenze fra gli stadi, e chi li esegue
+# =============================================================================
+
+#: Chi aspetta chi (fra gli stadi della stessa esecuzione: quelli che non ci
+#: sono, perche' di un'altra fase o saltati, non si aspettano).
+STAGE_DEPENDS = {
+    "terreno": ("dem",),
+    "ortofoto": ("immagini",),
+    "strade": ("osm",),
+    "acqua": ("terreno", "osm", "mare"),
+    "vegetazione": ("terreno", "worldcover"),
+    "edifici": ("terreno", "osm"),
+    "materiali": ("terreno", "acqua", "strade", "edifici", "worldcover"),
+    "verifica": LAYERS,
+    "manifest": LAYERS + ("verifica",),
+}
+
+RUN_PY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "run.py")
+
+
+def options_to_json(options: Options) -> str:
+    import dataclasses
+    return json.dumps(dataclasses.asdict(options), ensure_ascii=False)
+
+
+def options_from_json(text: str) -> Options:
+    document = json.loads(text)
+    profile = document.pop("profile")
+    profile["bbox"] = tuple(profile["bbox"])
+    document["skip"] = tuple(document.get("skip") or ())
+    document["months"] = tuple(document.get("months") or ())
+    return Options(profile=Profile(**profile), **document)
+
+
+def run_single_stage(options: Options, stage: str) -> int:
+    """Uno stadio solo, in un processo suo (lo lancia lo scheduler): 0 se e' andato."""
+    def say(message: str) -> None:
+        print(message, file=sys.stderr, flush=True)
+
+    try:
+        STAGE_FUNCTIONS[stage](options, say)
+    except (StageFailed, RuntimeError, OSError, ValueError, urllib.error.URLError) as error:
+        say(f"ERRORE nello stadio '{stage}': {error}")
+        return 1
+    return 0
+
+
+class _InlineStage:
+    """Uno stadio eseguito qui, subito (una alla volta: --parallel 1)."""
+
+    def __init__(self, stage: str, options: Options, report: Callable[[str], None]):
+        self.log_path = None
+        try:
+            STAGE_FUNCTIONS[stage](options, report)
+            self.returncode = 0
+        except (StageFailed, RuntimeError, OSError, ValueError, urllib.error.URLError) as error:
+            report(f"ERRORE nello stadio '{stage}': {error}")
+            self.returncode = 1
+
+    def poll(self):
+        return self.returncode
+
+
+class _ProcessStage:
+    """Uno stadio in un processo suo: l'uscita in log_<stadio>.txt nella cartella del database."""
+
+    def __init__(self, stage: str, options: Options, report: Callable[[str], None]):
+        import subprocess
+        folder = options.path("_stadi")
+        os.makedirs(folder, exist_ok=True)
+        options_path = os.path.join(folder, f"{stage}.json")
+        with open(options_path, "w", encoding="utf-8") as handle:
+            handle.write(options_to_json(options))
+        self.log_path = options.path(f"log_{stage}.txt")
+        self._log = open(self.log_path, "ab")
+        self._log.write(f"\n=== {datetime.datetime.now().isoformat(timespec='seconds')} ===\n".encode("utf-8"))
+        self._log.flush()
+        environment = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+        self._process = subprocess.Popen(
+            [sys.executable, RUN_PY, "database", "--run-stage", stage, "--options-file", options_path],
+            stdout=self._log, stderr=subprocess.STDOUT, env=environment)
+        self.returncode = None
+
+    def poll(self):
+        code = self._process.poll()
+        if code is not None and self.returncode is None:
+            self.returncode = code
+            self._log.close()
+        return code
+
+
+def _last_lines(path: str | None, count: int) -> list[str]:
+    if not path:
+        return []
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            lines = [line.rstrip() for line in handle if line.strip()]
+    except OSError:
+        return []
+    return lines[-count:]
+
+
+def prepare_stage(options: Options, stage: str, state: "State", redo: tuple, report) -> str:
+    """
+    Prima di uno stadio di costruzione: "run" (da fare, o da riprendere), "skip"
+    (gia' fatto con gli stessi ingressi) o "missing" (mancano i dati scaricati).
+    Se gli ingressi sono cambiati (o --redo) la cartella dello strato si cancella.
+    """
+    if stage not in BUILD_STAGES or stage in ("verifica", "manifest"):
+        return "run"
+    missing = missing_inputs(options, stage)
+    if missing:
+        report(f"  {stage}: manca {missing}")
+        return "missing"
+    inputs = stage_inputs(options, stage, state)
+    previous = state.inputs(stage)
+    if state.done(stage) and previous == inputs and stage not in redo:
+        report(f"  {stage}: gia' fatto, i suoi ingressi non sono cambiati")
+        return "skip"
+    if (previous is not None and previous != inputs) or stage in redo:
+        # Ingressi diversi (o --redo): lo strato si rifa' da capo. Solo la cartella dello strato,
+        # che e' nostra (la scrive il comando di questo stadio).
+        folder = options.path(stage)
+        reason = "rifatto a richiesta (--redo)" if stage in redo else "i suoi ingressi sono cambiati"
+        if os.path.isdir(folder):
+            report(f"  {stage}: {reason}: rifaccio lo strato da capo")
+            shutil.rmtree(folder)
+    elif previous == inputs:
+        report(f"  {stage}: riprendo da dove era")
+    state.start(stage, inputs)
+    return "run"
+
+
 def run(options: Options, *, phase: str = "tutto", dry_run: bool = False, redo: tuple = (), only: tuple = (),
-        ignore_space: bool = False, online_plan: bool = True, report: Callable[[str], None] | None = None) -> int:
+        ignore_space: bool = False, online_plan: bool = True, parallel: int = 1, launcher=None,
+        status_seconds: float = 60.0, poll_seconds: float = 0.5, report: Callable[[str], None] | None = None) -> int:
+    """
+    Esegue gli stadi della fase. Con parallel > 1 fino a tanti stadi insieme,
+    quelli che non si aspettano (le ortofoto e le strade non aspettano il
+    terreno; acqua, vegetazione ed edifici aspettano solo lui), ognuno in un
+    processo suo con il suo registro (log_<stadio>.txt); i processori (jobs) si
+    dividono fra quelli che partono insieme. Se uno stadio fallisce si va avanti
+    con quelli che non dipendono da lui.
+    """
     def say(message: str) -> None:
         print(message, file=sys.stderr, flush=True)
 
@@ -886,59 +1029,117 @@ def run(options: Options, *, phase: str = "tutto", dry_run: bool = False, redo: 
     stages = stages_for(options, phase)
     if only:
         stages = [stage for stage in stages if stage in only]
+    parallel = max(1, int(parallel))
+    if launcher is None:
+        launcher = _InlineStage if parallel == 1 else _ProcessStage
     log_handle = open(options.path("log.txt"), "a", encoding="utf-8")
     original_stderr = sys.stderr
     sys.stderr = _Tee(original_stderr, log_handle)
     started = time.time()
-    rebuilt = []
     try:
-        report(f"=== {datetime.datetime.now().isoformat(timespec='seconds')}: fase '{phase}', {len(stages)} stadi ===")
-        for number, stage in enumerate(stages, start=1):
-            header = f"\n[{number}/{len(stages)}] {stage}"
-            inputs = None
-            if stage in BUILD_STAGES and stage not in ("verifica", "manifest"):
-                missing = missing_inputs(options, stage)
-                if missing:
-                    report(f"{header}: manca {missing}")
-                    report("ERRORE: i dati di partenza non ci sono tutti. Lancia prima la fase 'scarica' "
-                           "(scarica-database.bat, o geoworld database ... --phase scarica).")
-                    return 1
-                inputs = stage_inputs(options, stage, state)
-                previous = state.inputs(stage)
-                if state.done(stage) and previous == inputs and stage not in redo:
-                    report(f"{header}: gia' fatto, i suoi ingressi non sono cambiati")
-                    continue
-                if (previous is not None and previous != inputs) or stage in redo:
-                    # Ingressi diversi (o --redo): lo strato si rifa' da capo. Solo la cartella dello strato,
-                    # che e' nostra (la scrive il comando di questo stadio).
-                    folder = options.path(stage)
-                    reason = "rifatto a richiesta (--redo)" if stage in redo else "i suoi ingressi sono cambiati"
-                    if os.path.isdir(folder):
-                        report(f"{header}: {reason}: rifaccio lo strato da capo")
-                        shutil.rmtree(folder)
-                    rebuilt.append(stage)
-                elif previous == inputs:
-                    report(f"{header}: riprendo da dove era")
-                state.start(stage, inputs)
-            report(f"{header}: {STAGE_DESCRIPTIONS[stage]}")
-            stage_started = time.time()
-            try:
-                STAGE_FUNCTIONS[stage](options, report)
-            except (StageFailed, RuntimeError, OSError, ValueError, urllib.error.URLError) as error:
-                report(f"\nERRORE nello stadio '{stage}': {error}")
-                report("Rilancia lo stesso comando: riprende da questo stadio (e lo stadio stesso da dove era).")
-                return 1
-            state.mark(stage, time.time() - stage_started)
-            report(f"  fatto in {time.time() - stage_started:.0f} s")
+        report(f"=== {datetime.datetime.now().isoformat(timespec='seconds')}: fase '{phase}', {len(stages)} stadi"
+               + (f", fino a {parallel} insieme" if parallel > 1 else "") + " ===")
+        outcome = _schedule(options, stages, state, redo, parallel, launcher, status_seconds, poll_seconds, report)
         minutes = (time.time() - started) / 60.0
+        if outcome["missing"]:
+            report("ERRORE: i dati di partenza non ci sono tutti. Lancia prima la fase 'scarica' "
+                   "(scarica-database.bat, o geoworld database ... --phase scarica).")
+            return 1
+        if outcome["failed"]:
+            report(f"\nNon andati: {', '.join(outcome['failed'])}"
+                   + (f"; non fatti perche' dipendono da loro: {', '.join(outcome['blocked'])}" if outcome["blocked"] else ""))
+            report("Rilancia lo stesso comando: rifa' solo quello che manca (e riprende gli strati interrotti).")
+            return 1
         if phase == "scarica":
             report(f"\nDati pronti in {minutes:.0f} minuti: {os.path.abspath(options.data)}")
             report(f"Adesso: costruisci-database.bat {options.profile.name}  (o geoworld database {options.profile.name} "
                    "--phase costruisci)")
         else:
+            rebuilt = outcome["ran"]
             report(f"\nDatabase pronto in {minutes:.0f} minuti: {os.path.abspath(options.output)}"
-                   + (f" (rifatti: {', '.join(rebuilt)})" if rebuilt else ""))
+                   + (f" (fatti adesso: {', '.join(rebuilt)})" if rebuilt else ""))
         return 0
     finally:
         sys.stderr = original_stderr
         log_handle.close()
+
+
+def _schedule(options: Options, stages: list[str], state: "State", redo: tuple, parallel: int, launcher,
+              status_seconds: float, poll_seconds: float, report) -> dict:
+    planned = set(stages)
+    pending = list(stages)
+    finished: set = set()          # fatti o saltati
+    failed: list = []
+    blocked: list = []
+    ran: list = []
+    missing = False
+    running: dict = {}             # stadio -> (esecuzione, inizio)
+    total_jobs = max(1, options.jobs)
+    last_status = time.time()
+
+    def depends(stage: str) -> list[str]:
+        return [name for name in STAGE_DEPENDS.get(stage, ()) if name in planned]
+
+    while pending or running:
+        # --- chi e' pronto parte (nell'ordine degli stadi)
+        if not missing:
+            # Chi dipende da uno stadio fallito non si fa.
+            for stage in list(pending):
+                if any(name in failed or name in blocked for name in depends(stage)):
+                    pending.remove(stage)
+                    blocked.append(stage)
+            ready = [stage for stage in pending if all(name in finished for name in depends(stage))]
+            free = parallel - len(running)
+            if ready and free > 0:
+                launching = ready[:free]
+                share = max(1, total_jobs // (len(running) + len(launching)))
+                for stage in launching:
+                    pending.remove(stage)
+                    decision = prepare_stage(options, stage, state, redo, report)
+                    if decision == "skip":
+                        finished.add(stage)
+                        continue
+                    if decision == "missing":
+                        missing = True
+                        break
+                    import dataclasses
+                    stage_options = dataclasses.replace(options, jobs=share) if parallel > 1 else options
+                    report(f"\n>> {stage}: {STAGE_DESCRIPTIONS[stage]}"
+                           + (f"  ({share} processori, registro: log_{stage}.txt)" if parallel > 1 else ""))
+                    running[stage] = (launcher(stage, stage_options, report), time.time())
+                if missing:
+                    pending.clear()
+                continue          # si guarda subito se qualcuno ha finito (in linea: gia' fatto)
+
+        # --- chi ha finito
+        progressed = False
+        for stage, (execution, stage_started) in list(running.items()):
+            code = execution.poll()
+            if code is None:
+                continue
+            progressed = True
+            del running[stage]
+            seconds = time.time() - stage_started
+            if code == 0:
+                state.mark(stage, seconds)
+                finished.add(stage)
+                ran.append(stage)
+                report(f"<< {stage}: fatto in {seconds / 60.0:.1f} minuti")
+            else:
+                failed.append(stage)
+                report(f"<< {stage}: NON ANDATO (codice {code})")
+                for line in _last_lines(getattr(execution, "log_path", None), 15):
+                    report(f"     | {line}")
+                if getattr(execution, "log_path", None):
+                    report(f"     (tutto in {execution.log_path})")
+        if not progressed and running:
+            if time.time() - last_status >= status_seconds:
+                last_status = time.time()
+                parts = []
+                for stage, (execution, stage_started) in running.items():
+                    tail = _last_lines(getattr(execution, "log_path", None), 1)
+                    parts.append(f"{stage} {(time.time() - stage_started) / 60.0:.0f} min"
+                                 + (f": {tail[0].strip()[:90]}" if tail else ""))
+                report(f"   ... in corso: " + " | ".join(parts))
+            time.sleep(poll_seconds)
+    return {"failed": failed, "blocked": blocked, "ran": ran, "missing": missing}

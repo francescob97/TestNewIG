@@ -96,6 +96,13 @@ Due doppi clic, e si puo' andare via: dopo il profilo non chiedono niente.
    appunti). Per aprirlo a ogni Play: Project Settings, Plugins, GeoWorld,
    Database On Start.
 
+Dove: gli scaricati in `Pipeline\dati` (condivisi fra i database), il
+database in `Pipeline\dataset\<profilo>` (con `stato.json`, `log.txt` e un
+`log_<stadio>.txt` per stadio). Gli stadi che non si aspettano girano insieme
+(`--parallel 3` di serie; ortofoto, strade e terreno subito, poi acqua,
+vegetazione ed edifici), e i processori (`--jobs`, di serie tutti) si dividono
+fra loro. Con poca RAM e l'Italia intera: `--parallel 2`.
+
 Profili: `esempio`, `torino`, `nord-ovest`, `nord-est`, `centro`, `sud`,
 `sicilia`, `sardegna`, `italia` (`geoworld database --list-profiles`). Interrotti,
 si rilanciano uguali e riprendono. Da riga di comando, con le opzioni:

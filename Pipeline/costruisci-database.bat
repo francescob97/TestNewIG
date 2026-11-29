@@ -17,6 +17,9 @@ rem  Se non sono cambiati si salta; se sono cambiati (un OpenStreetMap nuovo)
 rem  si rifa' da capo, con chi ci si appoggia (strade, acqua, edifici,
 rem  materiali; il terreno no). Interrotto? Rilancialo: riprende.
 rem  Non chiede niente dopo il profilo: si puo' lanciare e andare via.
+rem  Gli stadi indipendenti vanno in parallelo (tre alla volta: --parallel N
+rem  per cambiarlo, --parallel 1 per uno alla volta); i dettagli di ognuno
+rem  in dataset\<profilo>\log_<stadio>.txt.
 rem
 rem  Alla fine mette negli appunti il comando per Unreal:
 rem      geo.Database.Open "...\dataset\<profilo>"

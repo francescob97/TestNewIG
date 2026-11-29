@@ -949,6 +949,11 @@ def command_inspect_materials(args: argparse.Namespace) -> int:
 
 
 def command_database(args: argparse.Namespace) -> int:
+    if args.run_stage:
+        # Uno stadio solo, in un processo suo: lo lancia lo scheduler (--parallel).
+        with open(args.options_file, encoding="utf-8") as handle:
+            options = dbbuild.options_from_json(handle.read())
+        return dbbuild.run_single_stage(options, args.run_stage)
     if args.list_profiles:
         for name, profile in dbbuild.PROFILES.items():
             log(f"  {name:<11} {profile.description}")
@@ -970,13 +975,14 @@ def command_database(args: argparse.Namespace) -> int:
             profile = dbbuild.Profile(profile.name, profile.description, profile.bbox, profile.osm_area, sea=False,
                                       imagery_area=profile.imagery_area, notes=profile.notes)
     options = dbbuild.Options(
-        profile=profile, output=args.output or os.path.join("dataset", profile.name), data=args.data,
+        profile=profile, output=os.path.abspath(args.output or os.path.join("dataset", profile.name)),
+        data=os.path.abspath(args.data),
         jobs=args.jobs, skip=tuple(args.skip), dem=args.dem, dem_vertical_crs=args.dem_vertical_crs,
         imagery_input=args.imagery_input, year=args.year, months=tuple(args.months),
         terrain_max_level=args.terrain_max_level, materials_level=args.materials_level,
         bathymetry=args.bathymetry, update=not args.no_update)
     return dbbuild.run(options, phase=args.phase, dry_run=args.dry_run, redo=tuple(args.redo), only=tuple(args.only),
-                       ignore_space=args.ignore_space)
+                       ignore_space=args.ignore_space, parallel=args.parallel)
 
 
 def command_build_buildings(args: argparse.Namespace) -> int:
@@ -1415,7 +1421,15 @@ def build_parser() -> argparse.ArgumentParser:
     database.add_argument("--materials-level", type=int, default=matbuild.DEFAULT_LEVEL,
                           help=f"il livello piu' fine dei materiali (default {matbuild.DEFAULT_LEVEL})")
     database.add_argument("--bathymetry", help="batimetria (EMODnet, GEBCO) per il fondale del mare")
-    database.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
+    database.add_argument("--jobs", type=int, default=max(1, os.cpu_count() or 2),
+                          help="i processori da usare in tutto (default: tutti); si dividono fra gli stadi che "
+                               "girano insieme")
+    database.add_argument("--parallel", type=int, default=3,
+                          help="quanti stadi insieme, quando non si aspettano (default 3: ortofoto, strade e terreno "
+                               "insieme, poi acqua, vegetazione ed edifici). 1 = uno alla volta. Con poca RAM "
+                               "(l'Italia intera) meglio 2")
+    database.add_argument("--run-stage", choices=dbbuild.STAGES, help=argparse.SUPPRESS)
+    database.add_argument("--options-file", help=argparse.SUPPRESS)
     database.add_argument("--phase", choices=sorted(dbbuild.PHASES), default="tutto",
                           help="scarica: solo i dati di partenza (o quelli cambiati sul server); costruisci: solo gli "
                                "strati (o quelli con ingressi cambiati); tutto (default): le due di fila")
