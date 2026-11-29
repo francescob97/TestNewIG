@@ -289,6 +289,20 @@ class Run(unittest.TestCase):
         self.assertIn("Copernicus", text)
         self.assertTrue(os.path.exists(options.path("log.txt")))
 
+    def test_a_database_built_by_the_previous_version_is_not_rebuilt(self):
+        options = options_for(self.folder)
+        self.assertEqual(self.run_db(options), 0)
+        # Lo stato.json com'era con la versione 1 delle impronte (le date dei file dentro).
+        state = dbbuild.State(options.path("stato.json"))
+        state.data.pop("fingerprintVersion")
+        for stage in dbbuild.BUILD_STAGES:
+            if state.inputs(stage):
+                state.data["stages"][stage]["inputs"] = dbbuild.stage_inputs(options, stage, state, legacy=True)
+        state.save()
+        self.calls.clear()
+        self.assertEqual(self.run_db(options, phase="costruisci"), 0)
+        self.assertEqual(self.calls, ["verifica"], "niente da rifare: solo la verifica, che si fa sempre")
+
     def test_two_phases(self):
         options = options_for(self.folder)
         self.assertEqual(self.run_db(options, phase="scarica"), 0)

@@ -90,3 +90,7 @@ Pipeline/ambiente/
 
 # Le cache di Python, ovunque (anche quelle degli strumenti in Plugins/GeoWorld/Tools)
 __pycache__/
+
+# Le tre macchine (trasferisci.bat): il kit dell'ambiente e l'ultima destinazione
+Pipeline/kit/
+Pipeline/ultima_destinazione.txt

@@ -52,6 +52,13 @@ public:
 	virtual bool ShouldCreateSubsystem(UObject* Outer) const override;
 	virtual void OnWorldBeginPlay(UWorld& PlayWorld) override;
 
+	/**
+	 * La cartella intera. Un percorso relativo ("Database/esempio", quello che mette
+	 * pacchetto-unreal) si legge dalla cartella del PROGETTO, cosi' il progetto si puo'
+	 * spostare dove si vuole; se li' non c'e', dalla cartella di lavoro.
+	 */
+	static FString ResolveFolder(const FString& Folder);
+
 	/** Legge database.json di una cartella. */
 	static bool ReadDatabase(const FString& Folder, FGeoDatabaseInfo& Out, FString& OutError);
 

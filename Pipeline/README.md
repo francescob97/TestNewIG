@@ -121,6 +121,36 @@ geoworld database roma --bbox 12.35 41.78 12.65 42.00 --osm-area centro   :: un 
 Le decisioni sono in `docs/database-design.md`; come provarlo in
 `docs/database-verifica.md`.
 
+### Tre macchine: scaricare qui, costruire offline, Unreal
+
+Scaricare su una macchina con internet, costruire su una potente senza rete,
+con una chiavetta (exFAT o NTFS) in mezzo:
+
+```bat
+:: A (internet)
+scarica-database.bat italia
+trasferisci.bat E:\GeoWorld                    :: progetto, ambiente Python pronto, kit, dati
+:: B (offline)
+E:\GeoWorld\Pipeline\trasferisci.bat D:\GeoWorld  :: dalla chiavetta al disco: lo stesso bat
+D:\GeoWorld\Pipeline\costruisci-database.bat italia
+:: Unreal su un'altra macchina: il progetto, i Binaries e il database, che si apre da solo
+D:\GeoWorld\Pipeline\pacchetto-unreal.bat italia F:\GeoWorld-Unreal
+```
+
+`trasferisci` copia solo quello che manca o e' cambiato e non cancella niente
+(l'ambiente Python e' l'eccezione: per lui la copia e' esatta). Sulla macchina
+offline l'ambiente arriva pronto e `geoworld.bat` non scarica niente; se
+servisse rifarlo, `geoworld ambiente offline` lo rifa' dal kit. Dopo la copia
+non si ricostruisce niente: l'impronta dei file scaricati e' la versione del
+server, non la data. Tutto in `docs/tre-macchine.md`.
+
+```bat
+geoworld trasferisci E:\GeoWorld --dry-run           :: dice cosa copierebbe e quanto
+geoworld trasferisci E:\GeoWorld --database esempio  :: anche un database costruito
+geoworld trasferisci E:\GeoWorld --no-data           :: solo il programma e l'ambiente
+geoworld pacchetto-unreal esempio F:\Prova --no-binaries
+```
+
 ### I materiali (i sensori)
 
 ```bat

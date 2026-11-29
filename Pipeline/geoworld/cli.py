@@ -49,6 +49,7 @@ from . import vegbuild, vegclasses, vegformat
 from . import bldbuild, bldclasses, bldformat
 from . import matbuild, matclasses, matformat
 from . import dbbuild
+from . import portable
 from .raster import (LevelGrid, level_grid_for_bbox, build_source_vrt, source_bounds_wgs84,
                      source_ground_resolution, check_level_is_feasible,
                      warp_and_convert_heights, reduce_level,
@@ -981,8 +982,37 @@ def command_database(args: argparse.Namespace) -> int:
         imagery_input=args.imagery_input, year=args.year, months=tuple(args.months),
         terrain_max_level=args.terrain_max_level, materials_level=args.materials_level,
         bathymetry=args.bathymetry, update=not args.no_update)
+    # Costruire non tocca la rete (la macchina che costruisce puo' essere offline): neanche il piano chiede
+    # le dimensioni ai server.
     return dbbuild.run(options, phase=args.phase, dry_run=args.dry_run, redo=tuple(args.redo), only=tuple(args.only),
-                       ignore_space=args.ignore_space, parallel=args.parallel)
+                       ignore_space=args.ignore_space, parallel=args.parallel,
+                       online_plan=args.phase != "costruisci")
+
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+def command_transfer(args: argparse.Namespace) -> int:
+    try:
+        portable.transfer(REPO_ROOT, args.destination, include_data=not args.no_data,
+                          databases=tuple(args.database), with_binaries=args.with_binaries,
+                          with_kit=not args.no_kit, dry_run=args.dry_run, ignore_space=args.ignore_space,
+                          report=log)
+    except (OSError, portable.TransferError) as error:
+        log(f"ERRORE: {error}")
+        return 1
+    return 0
+
+
+def command_package_unreal(args: argparse.Namespace) -> int:
+    try:
+        portable.package_unreal(REPO_ROOT, args.profile, args.destination, with_binaries=not args.no_binaries,
+                                with_pipeline=args.with_pipeline, dry_run=args.dry_run,
+                                ignore_space=args.ignore_space, report=log)
+    except (OSError, portable.TransferError) as error:
+        log(f"ERRORE: {error}")
+        return 1
+    return 0
 
 
 def command_build_buildings(args: argparse.Namespace) -> int:
@@ -1441,6 +1471,31 @@ def build_parser() -> argparse.ArgumentParser:
     database.add_argument("--ignore-space", action="store_true", help="va avanti anche se lo spazio stimato non basta")
     database.add_argument("--list-profiles", action="store_true", help="elenca i profili e basta")
     database.set_defaults(func=command_database)
+
+    transfer = subparsers.add_parser(
+        "trasferisci",
+        help="copia il progetto (codice, Unreal), l'ambiente Python pronto, il kit offline e i dati in un'altra "
+             "cartella (la chiavetta, o dalla chiavetta alla macchina): solo quello che e' cambiato")
+    transfer.add_argument("destination", help="dove (es. E:\\GeoWorld, o D:\\GeoWorld dalla chiavetta)")
+    transfer.add_argument("--no-data", action="store_true", help="senza i dati scaricati")
+    transfer.add_argument("--database", nargs="+", default=[], help="porta anche questi database costruiti")
+    transfer.add_argument("--with-binaries", action="store_true", help="anche i Binaries compilati di Unreal")
+    transfer.add_argument("--no-kit", action="store_true", help="senza il kit per ricreare l'ambiente offline")
+    transfer.add_argument("--dry-run", action="store_true", help="dice cosa copierebbe, senza copiare")
+    transfer.add_argument("--ignore-space", action="store_true", help="non controlla lo spazio libero")
+    transfer.set_defaults(func=command_transfer)
+
+    unreal_package = subparsers.add_parser(
+        "pacchetto-unreal",
+        help="il progetto Unreal con un database costruito (Database\\<profilo>) che si apre da solo al Play")
+    unreal_package.add_argument("profile", help="il database costruito (Pipeline\\dataset\\<profilo>)")
+    unreal_package.add_argument("destination", help="dove (es. F:\\GeoWorld-Unreal)")
+    unreal_package.add_argument("--no-binaries", action="store_true",
+                                help="senza i Binaries compilati (chi lo apre compila)")
+    unreal_package.add_argument("--with-pipeline", action="store_true", help="anche la pipeline (il codice)")
+    unreal_package.add_argument("--dry-run", action="store_true", help="dice cosa copierebbe, senza copiare")
+    unreal_package.add_argument("--ignore-space", action="store_true", help="non controlla lo spazio libero")
+    unreal_package.set_defaults(func=command_package_unreal)
 
     build_stars = subparsers.add_parser(
         "build-stars", help="le stelle vere: dal catalogo di Yale (9.110 stelle, scaricato dal CDS) a un file .gst")

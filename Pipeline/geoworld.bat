@@ -11,11 +11,18 @@ rem  Niente Miniforge, niente "conda activate", niente pip, niente variabili di
 rem  sistema toccate: tutto sta in Pipeline\ambiente\. Per ricominciare da zero
 rem  basta cancellare quella cartella.
 rem
+rem  SENZA INTERNET (la macchina che costruisce, docs\tre-macchine.md). Se
+rem  l'ambiente e' arrivato gia' pronto con trasferisci.bat, parte e basta:
+rem  micromamba non serve. Se va rifatto e c'e' il kit (Pipeline\kit, portato
+rem  da trasferisci.bat: i pacchetti e l'elenco esatto delle versioni) per
+rem  questo environment.yml, lo si rifa' da li', senza rete.
+rem
 rem    geoworld                      prepara l'ambiente e lo controlla (check-env)
 rem    geoworld check-env
 rem    geoworld build -i "D:\dati\*.dt2" -o dataset\sud --vertical-crs EPSG:5773
 rem    geoworld test                 i test della pipeline
-rem    geoworld ambiente rifai       cancella e ricrea l'ambiente
+rem    geoworld ambiente rifai       cancella e ricrea l'ambiente (da internet)
+rem    geoworld ambiente offline     cancella e ricrea l'ambiente dal kit, senza rete
 rem
 rem  E' "python run.py ..." con l'ambiente giusto: ogni comando della
 rem  documentazione funziona scrivendo "geoworld" al posto di "python run.py".
@@ -33,6 +40,7 @@ set "GEO_ROOT=%GEO_TOOLS%\radice"
 set "GEO_ENV=%GEO_TOOLS%\env"
 set "GEO_SPEC=%GEO_HOME%environment.yml"
 set "GEO_STAMP=%GEO_ENV%\geoworld-environment.yml"
+set "GEO_KIT=%GEO_HOME%kit"
 set "GEO_MAMBA_VERSION=2.3.3-0"
 set "GEO_MAMBA_SHA256=90085767d811e08a0fe240f7cb7a713915e1e5f24e3b0acfad9b37daa64c98fe"
 set "GEO_MAMBA_URL=https://github.com/mamba-org/micromamba-releases/releases/download/%GEO_MAMBA_VERSION%/micromamba-win-64"
@@ -40,19 +48,27 @@ set "GEO_EXIT=0"
 
 if /i "%~1"=="ambiente" goto :environment_command
 
-rem --- 1. micromamba ----------------------------------------------------------
-if exist "%GEO_MAMBA%" goto :have_mamba
-call :download_mamba
-if errorlevel 1 goto :failed
-:have_mamba
-
-rem --- 2. l'ambiente: si (ri)fa se manca o se environment.yml e' cambiato -----
+rem --- 1. l'ambiente c'e' ed e' quello di environment.yml: si parte -------------
+rem (senza micromamba: cosi' parte anche una copia arrivata con la chiavetta)
 if not exist "%GEO_STAMP%" goto :need_environment
 fc /b "%GEO_SPEC%" "%GEO_STAMP%" >nul 2>&1
 if errorlevel 1 goto :need_environment
 goto :run
 
+rem --- 2. va fatto (manca, o environment.yml e' cambiato): dal kit se c'e' ed e'
+rem per questo environment.yml (senza rete), se no da internet ------------------
 :need_environment
+call :kit_matches
+if errorlevel 1 goto :need_environment_online
+call :create_environment_offline
+if errorlevel 1 goto :failed
+goto :run
+
+:need_environment_online
+if exist "%GEO_MAMBA%" goto :have_mamba
+call :download_mamba
+if errorlevel 1 goto :failed
+:have_mamba
 call :create_environment_now
 if errorlevel 1 goto :failed
 
@@ -88,8 +104,9 @@ set "GEO_EXIT=%ERRORLEVEL%"
 popd
 goto :end
 
-rem --- geoworld ambiente [rifai] ------------------------------------------------
+rem --- geoworld ambiente [rifai|offline] ----------------------------------------
 :environment_command
+if /i "%~2"=="offline" goto :environment_offline
 if /i not "%~2"=="rifai" goto :environment_help
 if exist "%GEO_MAMBA%" goto :rebuild_have_mamba
 call :download_mamba
@@ -99,9 +116,24 @@ call :create_environment_now
 if errorlevel 1 goto :failed
 goto :end
 
+:environment_offline
+call :kit_matches
+if errorlevel 1 goto :kit_missing
+call :create_environment_offline
+if errorlevel 1 goto :failed
+goto :end
+
+:kit_missing
+echo [geoworld] Il kit non c'e', o e' per un altro environment.yml:
+echo [geoworld]   "%GEO_KIT%"
+echo [geoworld] Sulla macchina online: geoworld.bat (aggiorna l'ambiente), poi
+echo [geoworld] trasferisci.bat sulla chiavetta, e di qua di nuovo dalla chiavetta.
+goto :failed
+
 :environment_help
 echo Ambiente della pipeline: "%GEO_ENV%"
-echo   geoworld ambiente rifai     lo cancella e lo ricrea da environment.yml
+echo   geoworld ambiente rifai     lo cancella e lo ricrea da environment.yml (da internet)
+echo   geoworld ambiente offline   lo cancella e lo ricrea dal kit, senza rete
 echo   Per togliere tutto: cancella la cartella "%GEO_TOOLS%"
 goto :end
 
@@ -132,6 +164,8 @@ exit /b 0
 echo [geoworld] ERRORE: non riesco a scaricare micromamba da
 echo [geoworld]   %GEO_MAMBA_URL%
 echo [geoworld] Serve internet (dietro un proxy aziendale: imposta HTTPS_PROXY).
+echo [geoworld] Su una macchina senza internet l'ambiente arriva con trasferisci.bat
+echo [geoworld] (docs\tre-macchine.md).
 exit /b 1
 
 :checksum_failed
@@ -150,6 +184,39 @@ if errorlevel 1 goto :environment_failed
 copy /y "%GEO_SPEC%" "%GEO_STAMP%" >nul
 echo [geoworld] Ambiente pronto.
 exit /b 0
+
+:kit_matches
+rem Il kit c'e' ed e' stato fatto per questo environment.yml? (0 = si')
+if not exist "%GEO_KIT%\geoworld-explicit.txt" exit /b 1
+if not exist "%GEO_KIT%\geoworld-environment.yml" exit /b 1
+fc /b "%GEO_SPEC%" "%GEO_KIT%\geoworld-environment.yml" >nul 2>&1
+if errorlevel 1 exit /b 1
+exit /b 0
+
+:create_environment_offline
+echo [geoworld] Preparo l'ambiente dal kit, senza rete, in "%GEO_ENV%"
+if not exist "%GEO_TOOLS%" mkdir "%GEO_TOOLS%"
+rem Il micromamba del kit e' quello scaricato (e controllato) sulla macchina online.
+if not exist "%GEO_MAMBA%" copy /y "%GEO_KIT%\micromamba.exe" "%GEO_MAMBA%" >nul
+if not exist "%GEO_MAMBA%" goto :kit_failed
+if not exist "%GEO_ROOT%\pkgs" mkdir "%GEO_ROOT%\pkgs"
+rem I pacchetti nella cache di micromamba, dove li cerca. robocopy: i codici
+rem sotto 8 vogliono dire "tutto bene" (1 = ha copiato qualcosa).
+robocopy "%GEO_KIT%\pkgs" "%GEO_ROOT%\pkgs" /E /XO /NFL /NDL /NJH /NJS /NP >nul
+if errorlevel 8 goto :kit_failed
+if exist "%GEO_ENV%" rmdir /s /q "%GEO_ENV%"
+rem --offline: niente rete; l'elenco esplicito (@EXPLICIT) dice i file esatti,
+rem senza risolvere niente.
+"%GEO_MAMBA%" create --no-rc --offline --yes --root-prefix "%GEO_ROOT%" --prefix "%GEO_ENV%" --file "%GEO_KIT%\geoworld-explicit.txt"
+if errorlevel 1 goto :kit_failed
+copy /y "%GEO_KIT%\geoworld-environment.yml" "%GEO_STAMP%" >nul
+echo [geoworld] Ambiente pronto (dal kit).
+exit /b 0
+
+:kit_failed
+echo [geoworld] ERRORE: dal kit l'ambiente non si e' creato (vedi sopra). Sulla
+echo [geoworld] macchina online: geoworld ambiente rifai, poi trasferisci.bat di nuovo.
+exit /b 1
 
 :environment_failed
 echo [geoworld] ERRORE: l'ambiente non si e' creato (vedi sopra). Rilancia: riprende

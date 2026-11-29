@@ -4,8 +4,10 @@
 > solo quello che è cambiato, ricostruire solo gli strati toccati, il terreno
 > ritagliato sull'area. E lo strato nuovo dei materiali: perché un sensore
 > vuole sapere di che cosa è fatto il suolo, da dove lo si ricava, le
-> proprietà fisiche, la piramide bucata. Il capitolo di progetto è
-> `docs/database-design.md`; come provarlo è in `docs/database-verifica.md`.
+> proprietà fisiche, la piramide bucata. E come si divide il lavoro fra tre
+> macchine (una che scarica, una offline che costruisce, una per Unreal). Il
+> capitolo di progetto è `docs/database-design.md`; come provarlo è in
+> `docs/database-verifica.md`; le tre macchine in `docs/tre-macchine.md`.
 
 ---
 
@@ -64,8 +66,10 @@ ricomincia.
 
 È lo stesso problema di `make`: chi dipende da chi, e cosa è cambiato. Ogni
 strato ricorda l'**impronta dei suoi ingressi**: i file che usa (nome,
-dimensione, data), le opzioni, e la *generazione* degli strati su cui si
-appoggia (un contatore che cresce a ogni strato finito).
+dimensione, versione), le opzioni, e la *generazione* degli strati su cui si
+appoggia (un contatore che cresce a ogni strato finito). La versione di un
+file scaricato è quella del server (l'ETag); di un file tuo, la data. Perché
+non la data per tutti lo spiega il 26.8.
 
 ```
 OSM nuovo  ──►  strade, acqua, edifici  ──►  materiali
@@ -168,7 +172,45 @@ condizione non cambiava niente, e il ragionamento sopra spiega perché.)
 
 ---
 
-## 26.8 Che cosa manca
+## 26.8 Tre macchine
+
+Scaricare vuole internet; costruire l'Italia vuole processori e ore. Se le due
+cose stanno su macchine diverse (a casa la rete veloce, al lavoro la macchina
+potente ma senza rete), in mezzo c'è una chiavetta:
+
+```
+A: scarica-database.bat, trasferisci.bat E:\GeoWorld
+B: E:\GeoWorld\Pipeline\trasferisci.bat D:\GeoWorld, costruisci-database.bat
+Unreal: lì, o pacchetto-unreal.bat per una terza macchina
+```
+
+Tre idee, tutte e tre da rendere solide (i dettagli in `docs/tre-macchine.md`):
+
+1. **L'ambiente viaggia pronto.** La macchina offline non può scaricare
+   Python, GDAL e il resto: le si porta la cartella dell'ambiente già fatta, e
+   `geoworld.bat` guarda *prima* se l'ambiente c'è (e allora non serve
+   neanche micromamba). Per riserva un **kit**: i pacchetti e l'elenco esatto
+   delle versioni (`micromamba env export --explicit`), da cui l'ambiente si
+   rifà con `--offline`.
+2. **Una copia incrementale, e uno specchio.** Si copia solo quello che manca
+   o è più nuovo, e non si cancella niente: un file più nuovo dall'altra parte
+   vuol dire che forse si è sbagliata direzione, e lo si lascia. Tranne per
+   l'ambiente: lì la copia è esatta, perché un pacchetto aggiornato lascerebbe
+   in giro i file della versione vecchia (e un pacchetto vecchio ha file con
+   date vecchie: la regola «più nuovo» non lo farebbe passare).
+3. **La data non è un'impronta.** Se l'impronta degli ingressi guardasse la
+   data dei file, la copia (FAT32 arrotonda a 2 secondi; certe copie mettono la
+   data di oggi) farebbe ricostruire tutto alla macchina B. Un file scaricato
+   è cambiato quando il server ne ha dato un altro: l'ETag, ricordato accanto
+   al file, viaggia con lui.
+
+E il pacchetto per Unreal scrive `DatabaseOnStart=Database/<profilo>`, un
+percorso **relativo alla cartella del progetto**: la cartella si sposta dove si
+vuole e al Play il database si apre da solo.
+
+---
+
+## 26.9 Che cosa manca
 
 - usare i materiali in Unreal: il bilancio del calore della superficie per
   materiale e le viste dei sensori (infrarosso, visori notturni) — il passo
@@ -192,3 +234,6 @@ condizione non cambiava niente, e il ragionamento sopra spiega perché.)
 - Il materiale si ricava dal database stesso (correlazione con l'occhio).
 - La **piramide bucata**: le tile uniformi non si scrivono, vale la più fine
   che c'è.
+- **Tre macchine**: l'ambiente viaggia pronto (e un kit per rifarlo senza rete),
+  la copia è incrementale (e uno specchio per l'ambiente), l'impronta dei file
+  scaricati è la versione del server, non la data.

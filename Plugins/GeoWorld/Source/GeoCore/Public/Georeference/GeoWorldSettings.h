@@ -94,7 +94,8 @@ public:
 	/**
 	 * Un database da aprire all'inizio del Play (la cartella con database.json,
 	 * costruita da "geoworld database"): come scrivere geo.Database.Open nella
-	 * console. Vuoto: niente.
+	 * console. Vuoto: niente. Un percorso relativo (Database/esempio, quello
+	 * che scrive pacchetto-unreal) parte dalla cartella del progetto.
 	 */
 	UPROPERTY(config, EditAnywhere, Category = "Database")
 	FString DatabaseOnStart;

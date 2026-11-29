@@ -711,15 +711,28 @@ def stages_for(options: Options, phase: str = "tutto") -> list[str]:
 # =============================================================================
 
 
-def _files_stamp(paths: list[str]) -> list:
-    """Nome, dimensione e data di ogni file: cambia se un file e' stato riscaricato."""
+def _files_stamp(paths: list[str], with_dates: bool = False) -> list:
+    """
+    Nome, dimensione e versione di ogni file: cambia se un file e' stato riscaricato.
+
+    LA DATA NO, per i file scaricati: passando per una chiavetta (FAT32 tiene
+    l'ora locale a 2 secondi, e l'ora legale la sposta di un'ora) cambierebbe
+    senza che il file cambi, e si rifarebbe tutto. La versione e' quella del
+    server, ricordata accanto al file (<file>.info.json: ETag, Last-Modified);
+    per i file che non cambiano mai (DEM, WorldCover, scene) basta la
+    dimensione. I file TUOI (--dem, --imagery-input) hanno anche la data
+    (with_dates): li si sostituisce a mano, magari con uno della stessa misura.
+    """
     stamp = []
     for path in sorted(paths):
         try:
             info = os.stat(path)
-            stamp.append([os.path.basename(path), info.st_size, int(info.st_mtime)])
         except OSError:
             stamp.append([os.path.basename(path), None, None])
+            continue
+        record = _read_json(path + ".info.json") or {}
+        version = record.get("etag") or record.get("lastModified") or ""
+        stamp.append([os.path.basename(path), info.st_size, int(info.st_mtime) if with_dates else version])
     return stamp
 
 
@@ -737,39 +750,80 @@ def _sentinel_files(options: Options) -> list[str]:
     return files
 
 
-def stage_inputs(options: Options, stage: str, state: "State") -> str:
-    """L'impronta degli ingressi di uno strato: i file scaricati, le opzioni, gli strati sotto."""
+def stage_inputs(options: Options, stage: str, state: "State", *, legacy: bool = False) -> str:
+    """
+    L'impronta degli ingressi di uno strato: i file scaricati, le opzioni, gli strati sotto.
+    legacy: com'era fino alla versione 1 (la data di tutti i file), per riconoscere le impronte vecchie.
+    """
     def upstream(name: str) -> list:
         record = state.data["stages"].get(name, {})
         return [name, record.get("inputs"), record.get("generation")]
 
+    def stamp(paths: list[str], own: bool = False) -> list:
+        return _files_stamp(paths, with_dates=own or legacy)
+
     box = list(options.bbox)
     if stage == "terreno":
-        parts = [box, _files_stamp(options.dem_files()), options.dem_vertical_crs, options.terrain_max_level]
+        parts = [box, stamp(options.dem_files(), own=bool(options.dem)), options.dem_vertical_crs,
+                 options.terrain_max_level]
     elif stage == "ortofoto":
         if options.imagery_input:
             files = []
             for pattern in options.imagery_input:
                 files.extend(glob.glob(pattern.lstrip("@"), recursive=True))
-            parts = [box, _files_stamp(files)]
+            parts = [box, stamp(files, own=True)]
         else:
-            parts = [box, _files_stamp(_sentinel_files(options))]
+            parts = [box, stamp(_sentinel_files(options))]
     elif stage == "strade":
-        parts = [box, _files_stamp([options.osm_file()])]
+        parts = [box, stamp([options.osm_file()])]
     elif stage == "acqua":
         sea = [options.sea_file()] if options.profile.sea else []
         extra = [options.bathymetry] if options.bathymetry else []
-        parts = [box, _files_stamp([options.osm_file()] + sea + extra), upstream("terreno")]
+        parts = [box, stamp([options.osm_file()] + sea + extra), upstream("terreno")]
     elif stage == "vegetazione":
-        parts = [box, _files_stamp(glob.glob(options.data_path("worldcover", "*.tif"))), upstream("terreno")]
+        parts = [box, stamp(glob.glob(options.data_path("worldcover", "*.tif"))), upstream("terreno")]
     elif stage == "edifici":
-        parts = [box, _files_stamp([options.osm_file()]), upstream("terreno")]
+        parts = [box, stamp([options.osm_file()]), upstream("terreno")]
     elif stage == "materiali":
         layers = [upstream(name) for name in ("terreno", "acqua", "strade", "edifici") if name == "terreno" or options.wants(name)]
-        parts = [box, _files_stamp(glob.glob(options.data_path("worldcover", "*.tif"))), layers, options.materials_level]
+        parts = [box, stamp(glob.glob(options.data_path("worldcover", "*.tif"))), layers, options.materials_level]
     else:
         return ""
     return json.dumps(parts, sort_keys=True)
+
+
+#: La versione delle impronte in stato.json. 2: i file scaricati senza la data (la chiavetta la cambia).
+FINGERPRINT_VERSION = 2
+
+
+def migrate_fingerprints(options: Options, state: "State", report: Callable[[str], None]) -> int:
+    """
+    Le impronte di uno stato.json scritto prima della versione 2 avevano la data
+    dei file scaricati. Senza questo, il cambio farebbe ricostruire tutto una
+    volta. Per ogni strato: se l'impronta vecchia, ricalcolata adesso, e' quella
+    scritta (i file sono ancora quelli), si scrive quella nuova; se no si lascia
+    (i file sono cambiati davvero: lo strato si rifara').
+    Nell'ordine degli stadi, perche' un'impronta contiene quelle degli strati sotto:
+    la vecchia si ricalcola con i loro valori vecchi, la nuova con quelli gia' nuovi.
+    Ritorna quanti strati ha aggiornato.
+    """
+    if int(state.data.get("fingerprintVersion", 1)) >= FINGERPRINT_VERSION:
+        return 0
+    old = State.__new__(State)
+    old.data = json.loads(json.dumps(state.data))
+    updated = 0
+    for stage in BUILD_STAGES:
+        record = state.data["stages"].get(stage)
+        if not record or not record.get("inputs"):
+            continue
+        if stage_inputs(options, stage, old, legacy=True) == record["inputs"]:
+            record["inputs"] = stage_inputs(options, stage, state)
+            updated += 1
+    state.data["fingerprintVersion"] = FINGERPRINT_VERSION
+    state.save()
+    if updated:
+        report(f"  stato.json: {updated} impronte aggiornate al formato nuovo (senza le date), niente da rifare")
+    return updated
 
 
 def missing_inputs(options: Options, stage: str) -> str | None:
@@ -800,7 +854,7 @@ class State:
             with open(path, encoding="utf-8") as handle:
                 self.data = json.load(handle)
         except (FileNotFoundError, ValueError):
-            self.data = {}
+            self.data = {"fingerprintVersion": FINGERPRINT_VERSION}   # nuovo: gia' nel formato di adesso
         self.data.setdefault("stages", {})
 
     def save(self) -> None:
@@ -1025,6 +1079,7 @@ def run(options: Options, *, phase: str = "tutto", dry_run: bool = False, redo: 
         return 2
     state.data["fingerprint"] = options.fingerprint()
     state.save()
+    migrate_fingerprints(options, state, report)
 
     stages = stages_for(options, phase)
     if only:

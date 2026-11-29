@@ -73,6 +73,9 @@ echo.
 echo   (e' gia' negli appunti). Apre tutti gli strati e porta la camera a 6 km
 echo   sopra l'area. Per aprirlo da solo a ogni Play: Project Settings, Plugins,
 echo   GeoWorld, Database On Start = la cartella qui sopra.
+echo.
+echo   Per un'altra macchina (il progetto e il database, che si apre da solo):
+echo     pacchetto-unreal.bat %DB_PROFILE% F:\GeoWorld-Unreal
 echo  ==========================================================================
 goto :end
 

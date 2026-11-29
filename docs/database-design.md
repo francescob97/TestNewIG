@@ -77,8 +77,12 @@ download, ma ognuno fa solo quello che serve:
 ### 4.2 Costruire (o ricostruire quello che è cambiato)
 
 Ogni strato ricorda in `stato.json` l'**impronta dei suoi ingressi**: i file
-scaricati che usa (nome, dimensione, data), le opzioni, e la generazione degli
-strati su cui si appoggia. Al giro dopo:
+che usa (nome, dimensione, versione), le opzioni, e la generazione degli
+strati su cui si appoggia. La versione di un file scaricato è quella del
+server (ETag o Last-Modified, dal `<file>.info.json`), **non la data del file**:
+copiato con una chiavetta su un'altra macchina il file ha un'altra data, ma è
+lo stesso (sezione 4.4). Per i file tuoi (`--dem`, `--imagery-input`) il
+server non c'è, e la versione è la data. Al giro dopo:
 
 | Impronta | Lo strato era finito? | Cosa si fa |
 |---|---|---|
@@ -146,6 +150,17 @@ Le tile del Copernicus sono quadrati di un grado: per i 35 x 21 km
 dell'esempio, il quadrato intero sarebbe 9000 km². Il comando `build` ha ora
 `--bbox` (ritaglia l'area dei sorgenti), e tutti gli strati ricevono lo stesso
 riquadro.
+
+### 4.4 Tre macchine
+
+Scaricare (rete) e costruire (processori, ore) possono stare su macchine
+diverse, con una chiavetta in mezzo: `geoworld trasferisci` porta progetto,
+ambiente Python pronto, un kit per rifarlo senza rete e i dati; la fase
+`costruisci` non chiede niente alla rete (neanche il piano); `geoworld
+pacchetto-unreal` prepara il progetto con il database e `DatabaseOnStart`
+relativo. Le scelte (copia incrementale che non cancella, specchio per
+l'ambiente, kit con `--explicit`, perché non un branch) sono in
+`docs/tre-macchine.md`.
 
 ## 5. I materiali (i sensori)
 

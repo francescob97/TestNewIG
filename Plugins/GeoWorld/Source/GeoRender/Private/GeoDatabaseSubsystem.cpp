@@ -64,9 +64,22 @@ FString UGeoDatabaseSubsystem::OpenCommandFor(const FString& LayerName)
 	return FString();
 }
 
+FString UGeoDatabaseSubsystem::ResolveFolder(const FString& Folder)
+{
+	const FString Clean = Folder.TrimStartAndEnd().TrimQuotes();
+	if (FPaths::IsRelative(Clean))
+	{
+		// Senza la base, ConvertRelativePathToFull partirebbe dalla cartella dell'eseguibile
+		// (Engine\Binaries\Win64): per "Database/esempio" non e' quella che si intende.
+		const FString InProject = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir(), Clean);
+		if (FPaths::DirectoryExists(InProject)) { return InProject; }
+	}
+	return FPaths::ConvertRelativePathToFull(Clean);
+}
+
 bool UGeoDatabaseSubsystem::ReadDatabase(const FString& Folder, FGeoDatabaseInfo& Out, FString& OutError)
 {
-	const FString Root = FPaths::ConvertRelativePathToFull(Folder);
+	const FString Root = ResolveFolder(Folder);
 	const FString Path = FPaths::Combine(Root, TEXT("database.json"));
 	FString Text;
 	if (!FFileHelper::LoadFileToString(Text, *Path))
@@ -151,7 +164,7 @@ bool UGeoDatabaseSubsystem::OpenDatabase(const FString& Folder, TArray<FString>&
 		IConsoleManager::Get().ProcessUserConsoleInput(*Line, *GLog, World);
 		OutLines.Add(FString::Printf(TEXT("  %s (%.0f MB): %s"), *Layer.Name, Layer.SizeMb, *Command));
 	}
-	OpenFolder = FPaths::ConvertRelativePathToFull(Folder);
+	OpenFolder = ResolveFolder(Folder);
 	return true;
 }
 
@@ -171,7 +184,7 @@ namespace GeoDatabaseConsole
 // --- geo.Database.Open ----------------------------------------------------------
 static FAutoConsoleCommandWithWorldAndArgs GeoDatabaseOpenCommand(
 	TEXT("geo.Database.Open"),
-	TEXT("geo.Database.Open <cartella> - apre un database intero (geoworld database): terreno, ortofoto, strade, acqua, vegetazione, edifici."),
+	TEXT("geo.Database.Open <cartella> - apre un database intero (geoworld database): terreno, ortofoto, strade, acqua, vegetazione, edifici. Un percorso relativo (Database/esempio) parte dalla cartella del progetto."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& RawArgs, UWorld* World)
 	{
 		const TArray<FString> Args = GeoWorld::Console::QuotedArgs(RawArgs);

@@ -134,6 +134,13 @@ Il progetto `TestNewIG` e' un guscio vuoto: tutto il codice vive in
       database stesso *(`docs/database-design.md`, prova:
       `docs/database-verifica.md`, per chi impara: `docs/manuale/26-database.md`)*.
       Poi i sensori in Unreal, e le istanze sincronizzate (più macchine)
+- [x] **Tre macchine** — scaricare su una macchina con internet, costruire su
+      una potente **senza rete**, Unreal lì o su una terza, con una chiavetta in
+      mezzo: `trasferisci.bat` (progetto, ambiente Python pronto, un kit per
+      rifarlo senza rete, i dati; solo quello che è cambiato, nelle due
+      direzioni), `pacchetto-unreal.bat` (il progetto, i Binaries e il database,
+      che al Play si apre da solo: `DatabaseOnStart=Database/<profilo>`,
+      relativo al progetto) *(`docs/tre-macchine.md`)*
 - [x] **Fase 8** — strade, ferrovie e piste da OpenStreetMap, dipinte da lontano e
       **3D da vicino** *(`docs/fase8-design.md`, prova: `docs/fase8-verifica.md`,
       strade 3D, transizioni morbide del terreno e flash: `docs/strade-3d.md`)*

@@ -310,7 +310,7 @@ Solo in Play: velocita' proporzionale alla quota.
 
 | Comando | Cosa fa |
 |---|---|
-| `geo.Database.Open <cartella>` | apre un database intero (geoworld database): terreno, ortofoto, strade, acqua, vegetazione, edifici. |
+| `geo.Database.Open <cartella>` | apre un database intero (geoworld database): terreno, ortofoto, strade, acqua, vegetazione, edifici. Un percorso relativo (Database/esempio) parte dalla cartella del progetto. |
 | `geo.Database.Info [cartella]` | cosa c'e' in un database (di serie quello aperto): l'area, gli strati, quanto pesano. |
 
 ## Dis

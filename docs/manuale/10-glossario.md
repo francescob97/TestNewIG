@@ -241,7 +241,7 @@ che nessuno usa più. Vede solo i riferimenti che conosce. (1)
 
 **Image Generator (IG)** — il visualizzatore di un simulatore: riceve lo stato del mondo e lo disegna. È il motivo per cui il progetto si chiama TestNewIG. (20)
 
-**Impronta degli ingressi** — per ogni strato del database: i file che usa (nome, dimensione, data), le opzioni e la generazione degli strati sotto. Uguale: lo strato si salta; diversa: si rifà da capo. (26)
+**Impronta degli ingressi** — per ogni strato del database: i file che usa (nome, dimensione e versione: per un file scaricato l'ETag del server, per uno tuo la data), le opzioni e la generazione degli strati sotto. Uguale: lo strato si salta; diversa: si rifà da capo. Senza date per i file scaricati, una copia con la chiavetta non fa ricostruire niente. (26)
 
 **Indice di colore (B−V)** — quanto una stella e' piu' luminosa nel blu che nel giallo: 0 bianco-azzurra (Vega), 0,65 il sole, 1,85 arancione (Betelgeuse). Ne viene la temperatura e il colore. (18)
 
@@ -288,6 +288,8 @@ quota minima e massima (quote) o copertura (immagini). (3)
 **Insieme ideale** — le tile che si disegnerebbero da un punto se tutto fosse già in memoria. È la base del piano di residenza. (11)
 
 **Isteresi** — due soglie diverse per entrare e per uscire da uno stato (riscaldamento: entra sotto il 60%, esce sopra il 95%; raffinamento di una tile: si entra alla soglia, si esce all'80%), per non oscillare attorno a una soglia unica. (11)
+
+**Kit dell'ambiente** — `Pipeline\kit`, portato da `trasferisci.bat`: i pacchetti conda e l'elenco esatto delle versioni (`micromamba env export --explicit`). Su una macchina senza internet `geoworld ambiente offline` rifà l'ambiente da lì. È la riserva: di solito l'ambiente viaggia già pronto. (26)
 
 **Koschmieder** — la regola della visibilità: si vede fin dove il contrasto scende al 2%, cioè `visibilità = 3,912 / estinzione`. (15)
 
@@ -533,6 +535,8 @@ quote) o un'area (i pixel). Decide se il bordo è condiviso. (3, 7)
 **Slerp** (*spherical linear interpolation*) — l'interpolazione fra due rotazioni (quaternioni) a velocità costante, per la via più corta: quella delle animazioni lineari di glTF. (21)
 
 **SkyAtmosphere** — il componente di Unreal che simula l'aria: il blu del cielo, il rosso al tramonto, il crepuscolo, la luce del sole attenuata. (18)
+
+**Specchio (copia a)** — una copia esatta: quello che di qua non c'è più, di là si toglie. `trasferisci` la fa solo per l'ambiente Python (un pacchetto aggiornato non deve lasciare in giro la versione vecchia); per il resto copia il nuovo e non cancella niente. (26)
 
 **Spazio scalato** — le coordinate ECEF divise per i semiassi (x/a, y/a, z/b): l'ellissoide diventa la sfera unitaria e il test d'orizzonte diventa esatto. (5, 11)
 
@@ -842,12 +846,14 @@ il primo comando da provare quando non si vede niente. (6)
 | `geoworld/bldclasses.py`, `bldformat.py`, `bldbuild.py` | la pipeline degli edifici (OpenStreetMap) |
 | `geoworld/matclasses.py`, `matformat.py`, `matbuild.py` | i materiali per i sensori: regole e proprietà, formato `.gmt`, costruzione dal database |
 | `geoworld/dbbuild.py` | `geoworld database`: i profili, il piano, le due fasi, scaricare e ricostruire solo quello che è cambiato |
+| `geoworld/portable.py` | `geoworld trasferisci` e `pacchetto-unreal`: tre macchine, la copia incrementale (e lo specchio dell'ambiente), il kit per l'ambiente senza rete, il progetto Unreal con il database |
 | `geoworld/starbuild.py` | le stelle vere (il catalogo di Yale) |
 | `geoworld/entitygen.py` | il generatore finto di entità in memoria condivisa (`demo-entities`) |
 | `geoworld/cigi.py` | un host CIGI finto (`demo-cigi`) e la seconda scrittura dei pacchetti |
 | `geoworld/dis.py` | una rete DIS finta (`demo-dis`) e la terza scrittura delle PDU |
 | `geoworld.bat`, `geoworld.sh` | la pipeline senza installazione (prepara l'ambiente la prima volta) |
 | `scarica-database.bat`, `costruisci-database.bat` | **il database intero** in due doppi clic: scarica (o aggiorna), costruisce (o ricostruisce quello che è cambiato) |
+| `trasferisci.bat`, `pacchetto-unreal.bat` | **tre macchine**: copia progetto, ambiente pronto e dati sulla chiavetta (e dalla chiavetta alla macchina offline); il progetto Unreal con un database che si apre da solo |
 | `costruisci-dted.bat`, `costruisci-vegetazione.bat`, `costruisci-edifici.bat` | i doppi clic: terreno, alberi, edifici |
 | `geoworld/modelconvert.py` | `convert-models`: i modelli chiusi in `.flt` e `.glb` (osgconv, FBX2glTF, Blender) |
 | `tests/*.py` | 358 test |

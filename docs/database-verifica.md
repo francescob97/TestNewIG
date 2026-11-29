@@ -123,6 +123,13 @@ strati). Ci vogliono **giorni**, soprattutto per le ortofoto e gli edifici.
 Interrompere e rilanciare è sicuro, in tutte e due le fasi. Si può
 cominciare senza le ortofoto (`--skip ortofoto`) e aggiungerle dopo.
 
+### Scaricare a casa, costruire al lavoro (senza internet)
+
+`docs/tre-macchine.md`, "Come provarlo": `trasferisci.bat E:\GeoWorld` qui,
+`E:\GeoWorld\Pipeline\trasferisci.bat D:\GeoWorld` e
+`costruisci-database.bat` di là; `pacchetto-unreal.bat` per Unreal su un'altra
+macchina.
+
 ## 4. Rischi (scritto senza GDAL e senza rete)
 
 | Dove | Rischio |
