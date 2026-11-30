@@ -6,8 +6,10 @@
 //  alla camera: gli alberi (Vegetation/VegetationCells.h) e gli edifici
 //  (Buildings/BuildingCells.h). Provato dai test di tutti e due.
 //
-//   - QUALI CELLE: quelle con un punto entro il raggio, dalla piu' vicina,
-//     contando anche l'altezza della camera sopra il suolo (CellsAround);
+//   - QUALI CELLE: quelle con un punto entro il raggio IN ORIZZONTALE (anche
+//     in volo il cerchio resta largo: si toglie tutto solo sopra una quota),
+//     piu' quelle verso cui si sta andando; prima quelle davanti
+//     (CellsAround, FViewer, FCameraMotion);
 //   - LE BANDE: vicino, medio, lontano, fuori, con l'ISTERESI (BandFor): per
 //     cambiare banda si supera il confine di qualche decina di metri, o una
 //     cella sul confine cambierebbe a ogni passo della camera;
@@ -81,6 +83,13 @@ namespace GeoWorld::Cells
 		double FarM = 2500.0;
 		/** Per cambiare banda si supera il confine di tanto. */
 		double HysteresisM = 75.0;
+		/**
+		 * Sopra questa quota dal suolo, niente (in multipli di FarM). Sotto, il
+		 * cerchio e' sempre largo FarM in orizzontale: in volo si vede lontano.
+		 */
+		double MaxAboveGroundFactor = 1.0;
+
+		double MaxAboveGroundM() const { return FarM * MaxAboveGroundFactor; }
 
 		/** Cambia il raggio tenendo le proporzioni fra le bande (geo.Vegetation.Radius). */
 		void SetFarM(double InFarM)
@@ -142,37 +151,224 @@ namespace GeoWorld::Cells
 		return Band;
 	}
 
-	struct FCellRef
+	// =========================================================================
+	//  In volo: dove si va, e che cosa caricare prima
+	// =========================================================================
+
+	/**
+	 * La velocita' della camera, stimata dalle posizioni (una ogni giro di
+	 * celle, ~4 al secondo). Smussata (un quarto di secondo di scatto non deve
+	 * girare tutto il caricamento), e azzerata da un salto (un teletrasporto,
+	 * geo.Database.Open che porta la camera altrove) o da una pausa lunga.
+	 */
+	class FCameraMotion
 	{
-		Tiles::FTileKey Key;
-		double DistanceM = 0.0;
+	public:
+		/** Smussatura, s: la velocita' segue quella vera con questo ritardo. */
+		static constexpr double SmoothingS = 0.75;
+		/** Oltre questa velocita' e' un salto, non un volo (Mach 9). */
+		static constexpr double MaxPlausibleMps = 3000.0;
+		/** Una pausa piu' lunga di cosi' (il gioco fermo): si riparte da zero. */
+		static constexpr double MaxGapS = 2.0;
+
+		void Add(double LatDeg, double LonDeg, double TimeS)
+		{
+			using namespace CellDetail;
+			if (bHave)
+			{
+				const double Dt = TimeS - LastTimeS;
+				if (Dt <= 1e-3) { return; }
+				const double North = (LatDeg - LastLatDeg) * MetresPerDegreeLat / Dt;
+				const double East = (LonDeg - LastLonDeg) * MetresPerDegreeLon(LatDeg) / Dt;
+				if (Dt > MaxGapS || std::sqrt(North * North + East * East) > MaxPlausibleMps)
+				{
+					NorthMps = 0.0;
+					EastMps = 0.0;
+				}
+				else
+				{
+					const double Blend = 1.0 - std::exp(-Dt / SmoothingS);
+					NorthMps += (North - NorthMps) * Blend;
+					EastMps += (East - EastMps) * Blend;
+				}
+			}
+			LastLatDeg = LatDeg;
+			LastLonDeg = LonDeg;
+			LastTimeS = TimeS;
+			bHave = true;
+		}
+
+		void Reset() { *this = FCameraMotion(); }
+		double SpeedMps() const { return std::sqrt(NorthMps * NorthMps + EastMps * EastMps); }
+
+		double NorthMps = 0.0, EastMps = 0.0;
+
+	private:
+		double LastLatDeg = 0.0, LastLonDeg = 0.0, LastTimeS = 0.0;
+		bool bHave = false;
+	};
+
+	/** Chi guarda: dove, quanto sopra il suolo, e come si muove (in orizzontale). */
+	struct FViewer
+	{
+		double LatDeg = 0.0, LonDeg = 0.0;
+		double AboveGroundM = 0.0;
+		/** m/s verso nord e verso est (FCameraMotion). */
+		double NorthMps = 0.0, EastMps = 0.0;
+
+		static FViewer At(double InLatDeg, double InLonDeg, double InAboveGroundM)
+		{
+			FViewer Viewer;
+			Viewer.LatDeg = InLatDeg;
+			Viewer.LonDeg = InLonDeg;
+			Viewer.AboveGroundM = InAboveGroundM;
+			return Viewer;
+		}
+
+		FViewer& Moving(const FCameraMotion& Motion)
+		{
+			NorthMps = Motion.NorthMps;
+			EastMps = Motion.EastMps;
+			return *this;
+		}
 	};
 
 	/**
-	 * Le celle (del livello Level) con un punto entro RadiusM dalla camera,
-	 * dalla piu' vicina. Nessuna se la camera sta piu' in alto del raggio.
+	 * Quanto si guarda avanti. A 250 m/s (un aereo veloce) in 4 s si fa un
+	 * chilometro: le celle la' devono essere pronte prima di entrare nel
+	 * cerchio, e quelle davanti contano piu' di quelle dietro (che si lasciano).
 	 */
-	inline void CellsAround(double CameraLatDeg, double CameraLonDeg, double AboveGroundM, double RadiusM,
-	                        uint32_t Level, std::vector<FCellRef>& Out)
+	struct FLookAhead
+	{
+		/** Il cerchio si allunga verso dove si va: tanti secondi di volo... */
+		double Seconds = 4.0;
+		/** ...ma non oltre questa frazione del raggio. */
+		double MaxFraction = 0.5;
+		/** La precedenza a chi sta davanti: a questa velocita' e' a meta' del massimo. */
+		double HalfBiasSpeedMps = 60.0;
+		/** Il massimo: una cella davanti di D metri conta come se fosse a D * (1 - MaxBias). */
+		double MaxBias = 0.7;
+	};
+
+	struct FCellRef
+	{
+		Tiles::FTileKey Key;
+		/** Dalla camera al punto piu' vicino della cella, contando la quota: decide la BANDA (il dettaglio). */
+		double DistanceM = 0.0;
+		/** In orizzontale, dalla camera o dal punto dove sara' (il piu' vicino dei due): decide se la cella C'E'. */
+		double CoverageM = 0.0;
+		/** L'ordine in cui si fanno le celle: le piu' vicine, e quelle davanti prima di quelle dietro. */
+		double PriorityM = 0.0;
+	};
+
+	/** In orizzontale, dal punto al punto piu' vicino della cella, m. */
+	inline double HorizontalToCellM(double LatDeg, double LonDeg, const Tiles::FTileBounds& Cell)
+	{
+		return DistanceToCellM(LatDeg, LonDeg, 0.0, Cell);
+	}
+
+	/**
+	 * Le celle (del livello Level) da avere attorno a chi guarda:
+	 *  - quelle entro RadiusM IN ORIZZONTALE dalla camera, o dal punto dove la
+	 *    camera sara' fra Ahead.Seconds (al massimo Ahead.MaxFraction * RadiusM
+	 *    avanti): in volo il cerchio non si stringe, e davanti si allunga;
+	 *  - nessuna se la camera e' piu' alta di MaxAboveGroundM sopra il suolo.
+	 * In ordine di precedenza (PriorityM): la distanza vera, meno uno sconto per
+	 * chi sta davanti, che cresce con la velocita'.
+	 */
+	inline void CellsAround(const FViewer& Viewer, double RadiusM, double MaxAboveGroundM, uint32_t Level,
+	                        std::vector<FCellRef>& Out, const FLookAhead& Ahead = FLookAhead())
 	{
 		using namespace CellDetail;
 		Out.clear();
-		if (RadiusM <= 0.0 || AboveGroundM >= RadiusM) { return; }
+		if (RadiusM <= 0.0 || Viewer.AboveGroundM > MaxAboveGroundM) { return; }
+		const double MetresLon = MetresPerDegreeLon(Viewer.LatDeg);
+		const double Speed = std::sqrt(Viewer.NorthMps * Viewer.NorthMps + Viewer.EastMps * Viewer.EastMps);
+		double DirNorth = 0.0, DirEast = 0.0, AheadM = 0.0;
+		if (Speed > 1.0)
+		{
+			DirNorth = Viewer.NorthMps / Speed;
+			DirEast = Viewer.EastMps / Speed;
+			AheadM = std::min(Speed * Ahead.Seconds, Ahead.MaxFraction * RadiusM);
+		}
+		const double Bias = Ahead.MaxBias * Speed / (Speed + std::max(1.0, Ahead.HalfBiasSpeedMps));
+		const double AheadLat = std::clamp(Viewer.LatDeg + DirNorth * AheadM / MetresPerDegreeLat, -90.0, 90.0);
+		const double AheadLon = Viewer.LonDeg + DirEast * AheadM / MetresLon;
+
+		// Il rettangolo che contiene i due cerchi.
 		const double DeltaLat = RadiusM / MetresPerDegreeLat;
-		const double DeltaLon = RadiusM / MetresPerDegreeLon(CameraLatDeg);
+		const double DeltaLon = RadiusM / MetresLon;
 		uint32_t X0 = 0, Y0 = 0, X1 = 0, Y1 = 0;
-		Tiles::TileForLonLat(Level, CameraLonDeg - DeltaLon, std::min(90.0, CameraLatDeg + DeltaLat), X0, Y0);
-		Tiles::TileForLonLat(Level, CameraLonDeg + DeltaLon, std::max(-90.0, CameraLatDeg - DeltaLat), X1, Y1);
+		Tiles::TileForLonLat(Level, std::min(Viewer.LonDeg, AheadLon) - DeltaLon,
+			std::min(90.0, std::max(Viewer.LatDeg, AheadLat) + DeltaLat), X0, Y0);
+		Tiles::TileForLonLat(Level, std::max(Viewer.LonDeg, AheadLon) + DeltaLon,
+			std::max(-90.0, std::min(Viewer.LatDeg, AheadLat) - DeltaLat), X1, Y1);
+		const double Up = std::max(0.0, Viewer.AboveGroundM);
 		for (uint32_t Y = Y0; Y <= Y1; ++Y)
 		{
 			for (uint32_t X = X0; X <= X1; ++X)
 			{
 				const Tiles::FTileBounds Bounds = Tiles::GetTileBounds(Level, X, Y);
-				const double Distance = DistanceToCellM(CameraLatDeg, CameraLonDeg, AboveGroundM, Bounds);
-				if (Distance <= RadiusM) { Out.push_back(FCellRef{ Tiles::FTileKey{ Level, X, Y }, Distance }); }
+				const double FromCamera = HorizontalToCellM(Viewer.LatDeg, Viewer.LonDeg, Bounds);
+				const double FromAhead = AheadM > 0.0 ? HorizontalToCellM(AheadLat, AheadLon, Bounds) : FromCamera;
+				const double Coverage = std::min(FromCamera, FromAhead);
+				if (Coverage > RadiusM) { continue; }
+				FCellRef Ref;
+				Ref.Key = Tiles::FTileKey{ Level, X, Y };
+				Ref.DistanceM = std::sqrt(FromCamera * FromCamera + Up * Up);
+				Ref.CoverageM = Coverage;
+				// Davanti: la proiezione del centro della cella sulla direzione del moto.
+				const double North = (Bounds.CentreLat() - Viewer.LatDeg) * MetresPerDegreeLat;
+				const double East = (Bounds.CentreLon() - Viewer.LonDeg) * MetresLon;
+				const double Along = North * DirNorth + East * DirEast;
+				Ref.PriorityM = Ref.DistanceM - Bias * std::max(0.0, std::min(Along, FromCamera));
+				Out.push_back(Ref);
 			}
 		}
-		std::sort(Out.begin(), Out.end(), [](const FCellRef& A, const FCellRef& B) { return A.DistanceM < B.DistanceM; });
+		std::sort(Out.begin(), Out.end(), [](const FCellRef& A, const FCellRef& B)
+		{
+			return A.PriorityM != B.PriorityM ? A.PriorityM < B.PriorityM : A.Key.Pack() < B.Key.Pack();
+		});
+	}
+
+	/**
+	 * La banda di una cella di CellsAround. Il dettaglio dalla distanza vera
+	 * (con la quota: da 3 km di quota niente banda vicina); ma una cella
+	 * coperta (entro FarM in orizzontale, o davanti) e' almeno nella banda
+	 * lontana, a qualunque quota sotto il tetto. Per uscire si supera FarM di
+	 * HysteresisM, come per le bande.
+	 */
+	inline int32_t BandForCell(const FCellRef& Ref, const FBandSettings& Settings, int32_t Previous)
+	{
+		const bool bShown = Previous >= 0 && Previous < BandOutside;
+		if (Ref.CoverageM > Settings.FarM + (bShown ? Settings.HysteresisM : 0.0)) { return BandOutside; }
+		return std::min<int32_t>(BandFor(Ref.DistanceM, Settings, Previous), BandOutside - 1);
+	}
+
+	/**
+	 * Che lavoro serve a una cella: l'ordine in cui si lanciano. Prima riempire
+	 * i buchi (una cella che non ha ancora niente a schermo), poi il dettaglio
+	 * (una banda nuova), per ultimo il terreno affinato sotto (la cella c'e',
+	 * solo un po' piu' alta o piu' bassa). Senza quest'ordine, volando, il
+	 * terreno che si affina attorno alla camera rifarebbe le celle vicine prima
+	 * che si riempiano quelle davanti.
+	 */
+	enum class ECellWork : int32_t { FillHole = 0, NewBand = 1, NewGround = 2 };
+
+	struct FCellJob
+	{
+		uint64_t Packed = 0;
+		ECellWork Work = ECellWork::FillHole;
+		double PriorityM = 0.0;
+	};
+
+	inline void SortJobs(std::vector<FCellJob>& Jobs)
+	{
+		std::stable_sort(Jobs.begin(), Jobs.end(), [](const FCellJob& A, const FCellJob& B)
+		{
+			if (A.Work != B.Work) { return static_cast<int32_t>(A.Work) < static_cast<int32_t>(B.Work); }
+			return A.PriorityM < B.PriorityM;
+		});
 	}
 
 	/**

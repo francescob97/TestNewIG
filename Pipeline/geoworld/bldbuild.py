@@ -29,7 +29,9 @@ COME
 2. Blocco per blocco: i contorni che hanno delle parti si marcano; ogni edificio
    nella tile (livello 15) del suo centro, le parti in quella del loro
    contorno; le tile si scrivono. I blocchi fatti si segnano: rilanciando,
-   riparte da dove era.
+   riparte da dove era. I blocchi non si toccano fra loro (ognuno scrive le sue
+   tile): con --jobs N ne lavorano N insieme, in processi separati; l'elenco
+   dei fatti lo scrive solo il processo principale.
 3. Indice e manifest, dalle tile che ci sono.
 """
 
@@ -43,6 +45,7 @@ import pickle
 import shutil
 import time
 from collections import Counter
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from typing import Callable, Iterator
 
 import numpy as np
@@ -377,9 +380,27 @@ def _write_done(path: str, done: set[str]) -> None:
     os.replace(temporary, path)
 
 
+def _build_block(work: str, block: str, output: str, level: int) -> dict:
+    """Un blocco: le sue tile scritte. Gira anche in un processo a parte (niente stato condiviso)."""
+    records = _read_block(os.path.join(work, "blocks", block))
+    records, marked = _mark_outlines_with_parts(records)
+    tiles: dict = {}
+    rejected = 0
+    for record in records:
+        building = _to_building(record, level)
+        if building is None:
+            rejected += 1
+            continue
+        tiles.setdefault(record["tile"], []).append(building)
+    for (tile_x, tile_y), buildings in tiles.items():
+        tile = bldformat.BuildingTile(level, tile_x, tile_y, buildings)
+        bldformat.write_file_atomic(bldformat.tile_path(output, level, tile_x, tile_y), bldformat.encode_tile(tile))
+    return {"block": block, "tiles": len(tiles), "records": len(records), "outlines": marked, "rejected": rejected}
+
+
 def build(*, output: str, osm_paths: list[str], terrain_root: str | None = None, bbox: tuple | None = None,
           name: str = "edifici", level: int = DEFAULT_LEVEL, block_level: int = BLOCK_LEVEL,
-          force: bool = False, report: Report = print) -> dict:
+          force: bool = False, jobs: int = 1, report: Report = print) -> dict:
     if block_level > level:
         raise ValueError(f"il livello dei blocchi ({block_level}) deve stare sopra quello delle tile ({level})")
     for path in osm_paths:
@@ -418,28 +439,31 @@ def build(*, output: str, osm_paths: list[str], terrain_root: str | None = None,
     done_path = os.path.join(work, f"blocks_{level}.json")
     done = set() if force else _read_done(done_path)
     blocks = sorted(name for name in os.listdir(os.path.join(work, "blocks")) if name.endswith(".pkl"))
-    report(f"[3/4] {len(blocks)} blocchi da ~{tiling.tile_span_deg(block_level) * 111:.0f} km")
+    todo = [block for block in blocks if block not in done]
+    workers = max(1, min(int(jobs), len(todo)))
+    report(f"[3/4] {len(blocks)} blocchi da ~{tiling.tile_span_deg(block_level) * 111:.0f} km "
+           f"({len(blocks) - len(todo)} gia' fatti)" + (f", {workers} insieme" if workers > 1 else ""))
     written = outlines = rejected = 0
-    for number, block in enumerate(blocks, start=1):
-        if block in done:
-            continue
-        records = _read_block(os.path.join(work, "blocks", block))
-        records, marked = _mark_outlines_with_parts(records)
-        outlines += marked
-        tiles: dict = {}
-        for record in records:
-            building = _to_building(record, level)
-            if building is None:
-                rejected += 1
-                continue
-            tiles.setdefault(record["tile"], []).append(building)
-        for (tile_x, tile_y), buildings in tiles.items():
-            tile = bldformat.BuildingTile(level, tile_x, tile_y, buildings)
-            bldformat.write_file_atomic(bldformat.tile_path(output, level, tile_x, tile_y), bldformat.encode_tile(tile))
-            written += 1
-        done.add(block)
+
+    def record_block(result: dict, number: int) -> None:
+        nonlocal written, outlines, rejected
+        written += result["tiles"]
+        outlines += result["outlines"]
+        rejected += result["rejected"]
+        done.add(result["block"])
         _write_done(done_path, done)
-        report(f"      blocco {number}/{len(blocks)}: {len(tiles)} tile, {len(records)} edifici")
+        report(f"      blocco {number}/{len(todo)}: {result['tiles']} tile, {result['records']} edifici")
+
+    if workers <= 1:
+        for number, block in enumerate(todo, start=1):
+            record_block(_build_block(work, block, output, level), number)
+    else:
+        # Il blocco piu' pesante (una citta') per primo: non resta da solo alla fine.
+        todo.sort(key=lambda block: os.path.getsize(os.path.join(work, "blocks", block)), reverse=True)
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            futures = [pool.submit(_build_block, work, block, output, level) for block in todo]
+            for number, future in enumerate(as_completed(futures), start=1):
+                record_block(future.result(), number)
     if outlines:
         report(f"      {outlines} contorni con le parti (building:part): non si disegnano, restano per i monumenti")
     if rejected:

@@ -132,11 +132,15 @@ void UGeoBuildingsSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	Terrain = World->GetSubsystem<UGeoTerrainSubsystem>();
 	Streaming = World->GetSubsystem<UGeoBuildingStreamingSubsystem>();
 	Queue = MakeShared<FCellQueue, ESPMode::ThreadSafe>();
-	// Le bande degli edifici: si vedono piu' lontano degli alberi.
+	// Le bande degli edifici: si vedono piu' lontano degli alberi. In volo il
+	// cerchio resta di 8 km in orizzontale fino a 12 km di quota (1,5 x 8).
 	Bands.NearM = 1500.0;
 	Bands.MidM = 3500.0;
-	Bands.FarM = 6000.0;
+	Bands.FarM = 8000.0;
 	Bands.HysteresisM = 100.0;
+	Bands.MaxAboveGroundFactor = 1.5;
+	// Meta' dei core (gli altri: il terreno, le strade, gli alberi, il motore).
+	MaxJobsInFlight = FMath::Clamp(FPlatformMisc::NumberOfCoresIncludingHyperthreads() / 2, 4, 12);
 
 	if (UGeoreferenceSubsystem* Georeference = World->GetSubsystem<UGeoreferenceSubsystem>())
 	{
@@ -314,7 +318,8 @@ void UGeoBuildingsSubsystem::Tick(float DeltaTime)
 		LastSynchronise = Now;
 		Synchronise();
 	}
-	DrainFinished(MaxAppliesPerFrame);
+	DrainFinished(MaxAppliesPerFrame, ApplyBudgetSeconds);
+	LaunchJobs();
 	if (bShowDebugOverlay) { DrawDebugOverlay(); }
 }
 
@@ -384,14 +389,16 @@ void UGeoBuildingsSubsystem::Synchronise()
 	CameraLonDeg = Here.LonRad / Core::DegToRad;
 	CameraAboveGroundM = FMath::Max(0.0, CameraAboveGround(CameraLatDeg, CameraLonDeg, Here.HeightM));
 	bHaveCamera = true;
+	Motion.Add(CameraLatDeg, CameraLonDeg, FPlatformTime::Seconds());
 
 	// Le celle SONO le tile del dataset (livello 15 di default): gli edifici
 	// di una tile sono quelli col baricentro dentro, e una cella li fa tutti.
 	const uint32 Level = static_cast<uint32>(Streaming->GetDataset().GetLevel());
 
-	// 1. Le celle che servono, dalla piu' vicina, con la loro banda.
+	// 1. Le celle che servono, in ordine di precedenza, con la loro banda.
 	std::vector<Cells::FCellRef> Around;
-	Cells::CellsAround(CameraLatDeg, CameraLonDeg, CameraAboveGroundM, Bands.FarM + Bands.HysteresisM, Level, Around);
+	const Cells::FViewer Viewer = Cells::FViewer::At(CameraLatDeg, CameraLonDeg, CameraAboveGroundM).Moving(Motion);
+	Cells::CellsAround(Viewer, Bands.FarM + Bands.HysteresisM, Bands.MaxAboveGroundM(), Level, Around);
 	TSet<uint64> Seen;
 	Seen.Reserve(static_cast<int32>(Around.size()));
 	for (const Cells::FCellRef& Ref : Around)
@@ -400,7 +407,7 @@ void UGeoBuildingsSubsystem::Synchronise()
 		if (!Streaming->GetDataset().TileExists(Ref.Key)) { continue; }
 		const uint64 Packed = Ref.Key.Pack();
 		FCell* Existing = Cells.Find(Packed);
-		const int32 Band = Cells::BandFor(Ref.DistanceM, Bands, Existing ? Existing->WantedBand : -1);
+		const int32 Band = Cells::BandForCell(Ref, Bands, Existing ? Existing->WantedBand : -1);
 		if (Band == Cells::BandOutside && !Existing) { continue; }
 		Seen.Add(Packed);
 		if (!Existing)
@@ -428,13 +435,15 @@ void UGeoBuildingsSubsystem::Synchronise()
 		Cells.Remove(Packed);
 	}
 
-	// 3. Per ogni cella, dalla piu' vicina: la tile, il terreno, se e' da rifare.
+	// 3. Per ogni cella, in ordine: la tile, il terreno, se e' da rifare. I
+	//    lavori vanno in coda (Jobs); li lancia LaunchJobs, a ogni frame.
+	Jobs.clear();
 	for (const Cells::FCellRef& Ref : Around)
 	{
 		const uint64 Packed = Ref.Key.Pack();
 		FCell* Cell = Cells.Find(Packed);
 		if (!Cell) { continue; }
-		const EGeoTileState State = Streaming->RequestTile(Ref.Key, static_cast<int32>(Ref.DistanceM));
+		const EGeoTileState State = Streaming->RequestTile(Ref.Key, static_cast<int32>(Ref.PriorityM));
 		if (State == EGeoTileState::Assente || State == EGeoTileState::Errore)
 		{
 			if (!Cell->bEmpty) { DestroyCell(*Cell); }
@@ -447,11 +456,16 @@ void UGeoBuildingsSubsystem::Synchronise()
 		// Da rifare se il terreno sotto e' cambiato, o se e' cambiata la banda
 		// (un'altra banda vuol dire un altro dettaglio: un'altra mesh).
 		const bool bStale = Signature != Cell->Signature || Cell->WantedBand != Cell->LaunchedBand;
-		if (Signature != 0 && bStale && !InFlight.Contains(Packed) && InFlight.Num() < MaxJobsInFlight)
+		if (Signature != 0 && bStale && !InFlight.Contains(Packed))
 		{
-			LaunchCell(*Cell, Signature);
+			Cell->WantedSignature = Signature;
+			const bool bHole = !Cell->Component.IsValid() && Cell->Landmarks.Num() == 0 && Cell->Signature == 0;
+			const Cells::ECellWork Work = bHole ? Cells::ECellWork::FillHole
+				: (Cell->WantedBand != Cell->LaunchedBand ? Cells::ECellWork::NewBand : Cells::ECellWork::NewGround);
+			Jobs.push_back(Cells::FCellJob{ Packed, Work, Ref.PriorityM });
 		}
 	}
+	Cells::SortJobs(Jobs);
 
 	// 4. Le statistiche.
 	FGeoBuildingsStats Next;
@@ -472,6 +486,8 @@ void UGeoBuildingsSubsystem::Synchronise()
 		Next.Monumenti += Cell.Landmarks.Num();
 	}
 	Next.CostruzioniInCorso = InFlight.Num();
+	Next.LavoriInCoda = static_cast<int32>(Jobs.size());
+	Next.VelocitaMs = static_cast<float>(Motion.SpeedMps());
 	Next.MillisecondiPerCella = CompletedJobs > 0 ? static_cast<float>(TotalJobSeconds / CompletedJobs * 1000.0) : 0.0f;
 	Stats = Next;
 }
@@ -521,12 +537,30 @@ bool UGeoBuildingsSubsystem::LaunchCell(FCell& Cell, uint64 Signature)
 	return true;
 }
 
-void UGeoBuildingsSubsystem::DrainFinished(int32 Budget)
+void UGeoBuildingsSubsystem::LaunchJobs()
+{
+	// Nell'ordine del giro; una cella gia' in volo, sparita o non piu' da
+	// rifare si salta (LaunchCell controlla anche che il terreno sia ancora quello).
+	size_t Used = 0;
+	for (; Used < Jobs.size() && InFlight.Num() < MaxJobsInFlight; ++Used)
+	{
+		const Cells::FCellJob& Job = Jobs[Used];
+		FCell* Cell = Cells.Find(Job.Packed);
+		if (!Cell || InFlight.Contains(Job.Packed) || Cell->WantedBand == Cells::BandOutside) { continue; }
+		if (Cell->WantedSignature == Cell->Signature && Cell->WantedBand == Cell->LaunchedBand) { continue; }
+		LaunchCell(*Cell, Cell->WantedSignature);
+	}
+	Jobs.erase(Jobs.begin(), Jobs.begin() + static_cast<std::ptrdiff_t>(Used));
+}
+
+void UGeoBuildingsSubsystem::DrainFinished(int32 MaxApplies, double BudgetSeconds)
 {
 	FCellResult Result;
 	while (Queue.IsValid() && Queue->Completed.Dequeue(Result)) { PendingResults.Add(MoveTemp(Result)); }
 
 	// Un risultato resta "in volo" finche' non e' consegnato: il giro non lo rilancia.
+	// Si consegna finche' c'e' tempo nel frame (almeno una cella, al massimo MaxApplies).
+	const double Started = FPlatformTime::Seconds();
 	int32 Applied = 0;
 	int32 Index = 0;
 	while (Index < PendingResults.Num())
@@ -535,7 +569,8 @@ void UGeoBuildingsSubsystem::DrainFinished(int32 Budget)
 		const uint64 Packed = Pending.Key.Pack();
 		FCell* Cell = Cells.Find(Packed);
 		const bool bUseful = Pending.Generation == Generation && Cell && Cell->WantedBand != Cells::BandOutside;
-		if (bUseful && Applied >= Budget) { ++Index; continue; }
+		const bool bOutOfTime = Applied >= MaxApplies || (Applied > 0 && FPlatformTime::Seconds() - Started > BudgetSeconds);
+		if (bUseful && bOutOfTime) { ++Index; continue; }
 		if (bUseful)
 		{
 			ApplyResult(*Cell, Pending);
@@ -604,15 +639,20 @@ FTransform UGeoBuildingsSubsystem::CellTransform(const FGeoreferenceSnapshot& Sn
 	return Transform;
 }
 
-void UGeoBuildingsSubsystem::DestroyCell(FCell& Cell)
+void UGeoBuildingsSubsystem::DestroyLandmarks(FCell& Cell)
 {
-	if (UDynamicMeshComponent* Component = Cell.Component.Get()) { Component->DestroyComponent(); }
-	Cell.Component.Reset();
 	for (const FPlacedLandmark& Landmark : Cell.Landmarks)
 	{
 		if (UStaticMeshComponent* Model = Landmark.Component.Get()) { Model->DestroyComponent(); }
 	}
 	Cell.Landmarks.Reset();
+}
+
+void UGeoBuildingsSubsystem::DestroyCell(FCell& Cell)
+{
+	if (UDynamicMeshComponent* Component = Cell.Component.Get()) { Component->DestroyComponent(); }
+	Cell.Component.Reset();
+	DestroyLandmarks(Cell);
 	Cell.Band = -1;
 	Cell.Buildings = 0;
 	Cell.Triangles = 0;
@@ -629,7 +669,15 @@ void UGeoBuildingsSubsystem::ApplyResult(FCell& Cell, FCellResult& Result)
 	AActor* Actor = Container.Get();
 	const UGeoreferenceSubsystem* Georeference = GetWorld() ? GetWorld()->GetSubsystem<UGeoreferenceSubsystem>() : nullptr;
 	if (!Actor || !Georeference) { return; }
-	DestroyCell(Cell);
+	// Il componente si riusa (SetMesh: niente registrazione nuova, che costa sul
+	// game thread); i monumenti si rifanno. Senza mesh nuova, il componente va via.
+	DestroyLandmarks(Cell);
+	UDynamicMeshComponent* Reused = Result.Mesh.IsValid() ? Cell.Component.Get() : nullptr;
+	if (!Reused)
+	{
+		if (UDynamicMeshComponent* Old = Cell.Component.Get()) { Old->DestroyComponent(); }
+		Cell.Component.Reset();
+	}
 	Cell.Signature = Result.Signature;
 	Cell.Band = Result.Band;
 	Cell.bEmpty = false;
@@ -639,7 +687,14 @@ void UGeoBuildingsSubsystem::ApplyResult(FCell& Cell, FCellResult& Result)
 	const FTransform Transform = CellTransform(Georeference->GetSnapshot(), Cell);
 	const bool bShadow = CastsShadow(Cell.Band);
 
-	if (Result.Mesh.IsValid())
+	if (Reused)
+	{
+		Reused->SetCastShadow(bShadow);
+		Reused->SetMesh(MoveTemp(Result.Mesh->Mesh));
+		Reused->NotifyMeshUpdated();
+		Reused->SetWorldTransform(Transform);
+	}
+	else if (Result.Mesh.IsValid())
 	{
 		UDynamicMeshComponent* Component = NewObject<UDynamicMeshComponent>(Actor);
 		Component->SetupAttachment(Actor->GetRootComponent());
@@ -734,8 +789,10 @@ void UGeoBuildingsSubsystem::DrawDebugOverlay() const
 	static const TCHAR* ShadowNames[3] = { TEXT("nessuna"), TEXT("solo i vicini"), TEXT("tutti") };
 	Line(FColor::White, FString::Printf(TEXT("Bande      : vicino %.0f m, medio %.0f m, lontano %.0f m; ombre: %s"),
 		Bands.NearM, Bands.MidM, Bands.FarM, ShadowNames[FMath::Clamp(ShadowMode, 0, 2)]));
-	Line(FColor::White, FString::Printf(TEXT("Celle      : %d vicine, %d medie, %d lontane, %d in attesa, %d in costruzione; %.1f ms per cella"),
-		Stats.CelleVicine, Stats.CelleMedie, Stats.CelleLontane, Stats.CelleInAttesa, Stats.CostruzioniInCorso, Stats.MillisecondiPerCella));
+	Line(FColor::White, FString::Printf(TEXT("Celle      : %d vicine, %d medie, %d lontane, %d in attesa, %d in costruzione (max %d), %d in coda; %.1f ms per cella"),
+		Stats.CelleVicine, Stats.CelleMedie, Stats.CelleLontane, Stats.CelleInAttesa, Stats.CostruzioniInCorso, MaxJobsInFlight, Stats.LavoriInCoda, Stats.MillisecondiPerCella));
+	Line(FColor::White, FString::Printf(TEXT("Volo       : %.0f m/s; cerchio %.0f m in orizzontale, tetto %.0f m di quota"),
+		Stats.VelocitaMs, Bands.FarM, Bands.MaxAboveGroundM()));
 	Line(FColor::White, FString::Printf(TEXT("Edifici    : %d, %d triangoli; monumenti: %d a schermo, %d nella libreria"),
 		Stats.Edifici, Stats.Triangoli, Stats.Monumenti, LandmarkModels.Num()));
 	const FString Problem = GetMaterialProblem();

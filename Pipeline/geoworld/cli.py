@@ -1022,7 +1022,7 @@ def command_build_buildings(args: argparse.Namespace) -> int:
         return 1
     try:
         bldbuild.build(output=args.output, osm_paths=args.osm, terrain_root=args.terrain, bbox=bbox,
-                       name=args.name, level=args.level, force=args.force, report=log)
+                       name=args.name, level=args.level, force=args.force, jobs=args.jobs, report=log)
     except (FileNotFoundError, RuntimeError, ValueError) as error:
         log(f"ERRORE: {error}")
         return 1
@@ -1387,6 +1387,8 @@ def build_parser() -> argparse.ArgumentParser:
     build_bld.add_argument("--level", type=int, default=bldbuild.DEFAULT_LEVEL,
                            help=f"livello delle tile (default {bldbuild.DEFAULT_LEVEL}: ~600 m)")
     build_bld.add_argument("--force", action="store_true", help="rifa' tutto, anche la lettura del file OSM")
+    build_bld.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2),
+                           help="quanti blocchi insieme (processi)")
     build_bld.set_defaults(func=command_build_buildings)
 
     verify_bld = subparsers.add_parser("verify-buildings", help="controlla un dataset di edifici")

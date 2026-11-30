@@ -371,16 +371,19 @@ void UGeoStreetLightsSubsystem::Synchronise()
 
 	const uint32 Level = StreetLights::CellLevelFor(Streaming->GetDataset().GetMaxLevel());
 
-	// 1. Le celle che servono, dalla piu' vicina, con la loro banda (0 pali, 1 solo punti).
+	// 1. Le celle che servono, in ordine di precedenza (davanti prima), con la loro banda (0 pali, 1 solo punti).
+	//    In volo il cerchio resta largo in orizzontale: di notte le citta' si vedono da lontano.
 	std::vector<Cells::FCellRef> Around;
-	Cells::CellsAround(CameraLatDeg, CameraLonDeg, CameraAboveGroundM, Bands.MidM + Bands.HysteresisM, Level, Around);
+	Motion.Add(CameraLatDeg, CameraLonDeg, FPlatformTime::Seconds());
+	const Cells::FViewer Viewer = Cells::FViewer::At(CameraLatDeg, CameraLonDeg, CameraAboveGroundM).Moving(Motion);
+	Cells::CellsAround(Viewer, Bands.MidM + Bands.HysteresisM, Bands.MaxAboveGroundM(), Level, Around);
 	TSet<uint64> Seen;
 	Seen.Reserve(static_cast<int32>(Around.size()));
 	for (const Cells::FCellRef& Ref : Around)
 	{
 		const uint64 Packed = Ref.Key.Pack();
 		FCell* Existing = LampCells.Find(Packed);
-		int32 Band = Cells::BandFor(Ref.DistanceM, Bands, Existing ? Existing->WantedBand : -1);
+		int32 Band = Cells::BandForCell(Ref, Bands, Existing ? Existing->WantedBand : -1);
 		if (Band == 2) { Band = 1; }
 		if (Band == Cells::BandOutside && !Existing) { continue; }
 		Seen.Add(Packed);
@@ -416,7 +419,7 @@ void UGeoStreetLightsSubsystem::Synchronise()
 	{
 		FCell* Cell = LampCells.Find(Ref.Key.Pack());
 		if (!Cell) { continue; }
-		const EGeoTileState SourceState = Streaming->RequestTile(SourceKeyFor(Ref.Key), static_cast<int32>(Ref.DistanceM));
+		const EGeoTileState SourceState = Streaming->RequestTile(SourceKeyFor(Ref.Key), static_cast<int32>(Ref.PriorityM));
 		if (SourceState == EGeoTileState::Assente || SourceState == EGeoTileState::Errore)
 		{
 			if (!Cell->bEmpty) { DestroyComponents(*Cell); }

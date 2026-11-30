@@ -562,7 +562,8 @@ def stage_vegetation(options: Options, report) -> None:
 
 def stage_buildings(options: Options, report) -> None:
     _run_cli(["build-buildings", "--osm", options.osm_file(), "--terrain", options.path("terreno"),
-              *_bbox_args(options), "-o", options.path("edifici"), "--name", f"{options.profile.name} edifici"], report)
+              *_bbox_args(options), "-o", options.path("edifici"), "--name", f"{options.profile.name} edifici",
+              "--jobs", str(options.jobs)], report)
 
 
 def stage_materials(options: Options, report) -> None:

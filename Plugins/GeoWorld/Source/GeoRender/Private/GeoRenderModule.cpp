@@ -2531,7 +2531,7 @@ static FAutoConsoleCommandWithWorldAndArgs GeoVegetationDensityCommand(
 
 static FAutoConsoleCommandWithWorldAndArgs GeoVegetationRadiusCommand(
 	TEXT("geo.Vegetation.Radius"),
-	TEXT("geo.Vegetation.Radius <m> - fin dove ci sono alberi (default 2500). Le bande vicina e media si allargano insieme."),
+	TEXT("geo.Vegetation.Radius <m> - fin dove ci sono alberi, in orizzontale anche in volo (default 3000; sopra quella quota niente). Le bande vicina e media si allargano insieme."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(
 		[](const TArray<FString>& Args, UWorld* World)
 	{
@@ -2616,8 +2616,10 @@ static FAutoConsoleCommandWithWorld GeoVegetationStatsCommand(
 		const FGeoVegetationStats Stats = Vegetation->GetStats();
 		GeoTerrainConsole::Report(FString::Printf(TEXT("Alberi: %d (latifoglie %d, conifere %d, pini domestici %d, arbusti %d) in %d componenti"),
 			Stats.GetTreeCount(), Stats.Latifoglie, Stats.Conifere, Stats.PiniDomestici, Stats.Arbusti, Stats.Componenti));
-		GeoTerrainConsole::Report(FString::Printf(TEXT("Celle: %d vicine, %d medie, %d lontane, %d vuote, %d in attesa; %.1f ms per cella"),
-			Stats.CelleVicine, Stats.CelleMedie, Stats.CelleLontane, Stats.CelleVuote, Stats.CelleInAttesa, Stats.MillisecondiPerCella));
+		GeoTerrainConsole::Report(FString::Printf(TEXT("Celle: %d vicine, %d medie, %d lontane, %d vuote, %d in attesa, %d in coda; %.1f ms per cella"),
+			Stats.CelleVicine, Stats.CelleMedie, Stats.CelleLontane, Stats.CelleVuote, Stats.CelleInAttesa, Stats.LavoriInCoda, Stats.MillisecondiPerCella));
+		GeoTerrainConsole::Report(FString::Printf(TEXT("Raggio %.0f m in orizzontale (fino a %.0f m di quota); camera a %.0f m/s: si carica prima davanti"),
+			Vegetation->GetBands().FarM, Vegetation->GetBands().MaxAboveGroundM(), Stats.VelocitaMs));
 		GeoTerrainConsole::Report(FString::Printf(TEXT("Modelli: %s"), *Vegetation->GetModelsDescription()));
 		const FGeoVegetationStreamingStats Loads = Streaming->GetStats();
 		GeoTerrainConsole::Report(FString::Printf(TEXT("Copertura del suolo: %d tile in memoria (%.1f MB), %d caricate, %d errori"),
@@ -2816,7 +2818,7 @@ static FAutoConsoleCommandWithWorldAndArgs GeoBuildingsEnableCommand(
 
 static FAutoConsoleCommandWithWorldAndArgs GeoBuildingsRadiusCommand(
 	TEXT("geo.Buildings.Radius"),
-	TEXT("geo.Buildings.Radius <m> - fin dove ci sono edifici (default 6000). Le bande vicina e media si allargano insieme."),
+	TEXT("geo.Buildings.Radius <m> - fin dove ci sono edifici, in orizzontale anche in volo (default 8000; fino a 1,5 volte tanto di quota). Le bande vicina e media si allargano insieme."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(
 		[](const TArray<FString>& Args, UWorld* World)
 	{
@@ -2882,8 +2884,10 @@ static FAutoConsoleCommandWithWorld GeoBuildingsStatsCommand(
 		const FGeoBuildingsStats Stats = Buildings->GetStats();
 		GeoTerrainConsole::Report(FString::Printf(TEXT("Edifici a schermo: %d, %d triangoli; monumenti: %d (%d nella libreria)"),
 			Stats.Edifici, Stats.Triangoli, Stats.Monumenti, Buildings->GetLandmarkCount()));
-		GeoTerrainConsole::Report(FString::Printf(TEXT("Celle: %d vicine, %d medie, %d lontane, %d in attesa, %d in costruzione; %.1f ms per cella"),
-			Stats.CelleVicine, Stats.CelleMedie, Stats.CelleLontane, Stats.CelleInAttesa, Stats.CostruzioniInCorso, Stats.MillisecondiPerCella));
+		GeoTerrainConsole::Report(FString::Printf(TEXT("Celle: %d vicine, %d medie, %d lontane, %d in attesa, %d in costruzione, %d in coda; %.1f ms per cella"),
+			Stats.CelleVicine, Stats.CelleMedie, Stats.CelleLontane, Stats.CelleInAttesa, Stats.CostruzioniInCorso, Stats.LavoriInCoda, Stats.MillisecondiPerCella));
+		GeoTerrainConsole::Report(FString::Printf(TEXT("Raggio %.0f m in orizzontale (fino a %.0f m di quota); camera a %.0f m/s: si carica prima davanti"),
+			Buildings->GetBands().FarM, Buildings->GetBands().MaxAboveGroundM(), Stats.VelocitaMs));
 		const FGeoBuildingStreamingStats Loads = Streaming->GetStats();
 		GeoTerrainConsole::Report(FString::Printf(TEXT("Tile di edifici: %d in memoria (%.1f MB), %d caricate, %d errori"),
 			Loads.TileResidenti, Loads.MemoriaMB, Loads.CaricamentiTotali, Loads.ErroriDiCaricamento));

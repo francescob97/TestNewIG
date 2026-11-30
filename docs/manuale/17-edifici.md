@@ -196,9 +196,10 @@ mesh sola**, diversa da tutte le altre. Per questo:
 
 1. sul **worker** si fanno muri e tetti, e la mesh finale per Unreal (una
    `FDynamicMesh3`, nota Unreal più sotto);
-2. sul **game thread**, due celle per frame, un `UDynamicMeshComponent`
-   riceve quella mesh **spostandola**, senza copiarla, e prende il posto della
-   cella vecchia.
+2. sul **game thread**, qualche cella per frame (finché ci sono ~3 ms), un
+   `UDynamicMeshComponent` riceve quella mesh **spostandola**, senza
+   copiarla. Se la cella c'era già, il componente è lo stesso: gli si cambia
+   solo la mesh (registrarne uno nuovo costa sul game thread).
 
 Le mesh sono in metri nel frame della loro cella; la scala in centimetri è
 nella trasformazione del componente. Al **rebase** si sposta solo il frame.
@@ -231,6 +232,41 @@ funziona perché il modello è preparato nell'editor.
 > attraverso il modello. Per questo il contorno resta "solo contorno", con
 > le sue parti nella stessa tile: se diventa un monumento, le parti che gli
 > cadono dentro spariscono.
+
+---
+
+## 17.7 In volo: guardare avanti
+
+Da fermi o a piedi basta un cerchio attorno alla camera. In volo no, per tre
+motivi, e il primo modo di fare (raggio di 6 km contato in 3D, quattro celle
+lanciate ogni quarto di secondo) li aveva tutti:
+
+1. **La quota stringeva il cerchio.** Contando la distanza vera, a 3 km di
+   quota il cerchio di 6 km si riduceva a 5,2 in orizzontale, e a 6 km
+   spariva. Ora una cella c'è se sta entro il raggio **in orizzontale** (8 km),
+   fino a una quota tetto (1,5 volte il raggio: 12 km); la distanza vera
+   decide solo la **banda**, cioè il dettaglio. Da 3 km di quota niente banda
+   vicina, ma tutto il cerchio nella lontana.
+2. **Il cerchio non guardava avanti.** A 250 m/s in 4 secondi si fa un
+   chilometro. Dalla posizione della camera, ogni giro, si stima la
+   **velocità** (`FCameraMotion`: smussata, azzerata da un salto o da una
+   pausa), e il cerchio si allunga verso dove si va (fino a metà raggio).
+   Nell'ordine dei lavori una cella **davanti** conta come se fosse più vicina:
+   lo sconto cresce con la velocità, fino al 70%.
+3. **Pochi lavori, e nell'ordine sbagliato.** Quattro celle ogni quarto di
+   secondo sono al massimo 16 al secondo; volando ne entrano decine, e in più
+   il terreno che si affina attorno alla camera **rifà** le celle che ci sono
+   già. Ora i lavori si lanciano a **ogni frame** appena un worker si libera
+   (metà dei core, da 4 a 12), e in quest'ordine: prima i **buchi** (celle
+   che non hanno ancora niente), poi il **dettaglio** (una banda nuova), per
+   ultime le celle da rimettere sul **terreno affinato** (ci sono già, solo un
+   po' più alte o più basse).
+
+`geo.Buildings.Stats` dice la velocità stimata, quante celle aspettano in
+coda e quante sono in costruzione; se la coda resta lunga volando, la macchina
+non ce la fa con quel raggio (`geo.Buildings.Radius 6000`).
+
+Gli alberi e i lampioni usano le stesse regole (`Mesh/GroundCells.h`).
 
 ---
 
@@ -324,6 +360,8 @@ cercano per **maschera** dei canali, non per nome (capitolo 16).
 - Le **finestre** le disegna il materiale, campata per campata e piano per
   piano; da lontano si spengono.
 - In Unreal: una `FDynamicMesh3` per cella preparata sul worker, un
-  `UDynamicMeshComponent` che la riceve con uno spostamento.
+  `UDynamicMeshComponent` che la riceve con uno spostamento (e si riusa).
+- **In volo**: il cerchio è in orizzontale (8 km), si allunga davanti, le
+  celle davanti vengono prima; i lavori partono a ogni frame, prima i buchi.
 - I **monumenti**: una libreria in Project Settings, per id Wikidata o OSM;
   il modello (anche Nanite) prende il posto della sagoma, e delle sue parti.

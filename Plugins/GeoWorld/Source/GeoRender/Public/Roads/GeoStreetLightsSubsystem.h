@@ -258,6 +258,8 @@ private:
 
 	GeoWorld::StreetLights::FStreetLightSettings Placement;
 	GeoWorld::Cells::FBandSettings Bands;
+	/** La velocita' della camera (le celle davanti prima). */
+	GeoWorld::Cells::FCameraMotion Motion;
 	bool bEnabled = true;
 	bool bShadows = false;
 	int32 LightCount = 48;

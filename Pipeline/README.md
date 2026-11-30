@@ -101,7 +101,9 @@ database in `Pipeline\dataset\<profilo>` (con `stato.json`, `log.txt` e un
 `log_<stadio>.txt` per stadio). Gli stadi che non si aspettano girano insieme
 (`--parallel 3` di serie; ortofoto, strade e terreno subito, poi acqua,
 vegetazione ed edifici), e i processori (`--jobs`, di serie tutti) si dividono
-fra loro. Con poca RAM e l'Italia intera: `--parallel 2`.
+fra loro. Su una macchina con tanti core e tanta RAM `--parallel 5` (di piu'
+non serve); con poca RAM e l'Italia intera `--parallel 2`. Anche gli edifici
+lavorano a blocchi in piu' processi (`build-buildings --jobs N`).
 
 Profili: `esempio`, `torino`, `nord-ovest`, `nord-est`, `centro`, `sud`,
 `sicilia`, `sardegna`, `italia` (`geoworld database --list-profiles`). Interrotti,

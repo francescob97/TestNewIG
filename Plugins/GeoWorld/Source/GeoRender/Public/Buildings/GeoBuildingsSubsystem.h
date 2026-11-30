@@ -3,17 +3,25 @@
 //
 //  Come la vegetazione, a celle: una cella e' una tile .gbd (livello 15,
 //  ~610 x 430 m). Ogni quarto di secondo:
-//    1. le celle entro il raggio (6 km), con la loro banda: vicino (tutto,
+//    1. le celle entro il raggio (8 km in orizzontale, anche in volo; piu'
+//       avanti nella direzione del moto), con la loro banda: vicino (tutto,
 //       finestre, ombre), medio (via gli edifici piu' piccoli), lontano (solo
 //       i grandi, contorni semplificati, senza finestre) (Mesh/GroundCells.h);
 //    2. per ogni cella la tile di edifici e le tile di terreno visibili sotto:
 //       la FIRMA del terreno dice se e' da rifare;
 //    3. sui worker: gli edifici in una mesh (Buildings/BuildingMesh.h), e la
 //       FDynamicMesh3 pronta per il componente;
-//    4. sul game thread, poche celle per frame: un UDynamicMeshComponent per
-//       cella, e i MONUMENTI della libreria (UGeoBuildingSettings) al posto
-//       delle loro sagome.
+//    4. sul game thread, poche celle per frame (al massimo ~3 ms): un
+//       UDynamicMeshComponent per cella (riusato quando la cella si rifa'),
+//       e i MONUMENTI della libreria (UGeoBuildingSettings) al posto delle
+//       loro sagome.
 //  La cella vecchia resta a schermo finche' la nuova non e' pronta.
+//
+//  IN VOLO (dalla velocita' della camera, Cells::FCameraMotion): i lavori si
+//  lanciano a ogni frame, appena un worker si libera (non solo ogni quarto di
+//  secondo), quanti ne reggono i core; prima le celle VUOTE (i buchi), poi il
+//  dettaglio, per ultime le celle da rimettere sul terreno affinato; e fra
+//  pari prima quelle davanti (Cells::SortJobs, FCellRef::PriorityM).
 //
 //  PERCHE' UDynamicMeshComponent E NON UNA STATIC MESH: la mesh di una cella di
 //  citta' ha decine di migliaia di triangoli, ed e' diversa per ogni cella.
@@ -61,6 +69,10 @@ struct FGeoBuildingsStats
 	/** Celle che aspettano: la tile di edifici, il terreno, il worker. */
 	UPROPERTY() int32 CelleInAttesa = 0;
 	UPROPERTY() int32 CostruzioniInCorso = 0;
+	/** Lavori pronti da lanciare (aspettano un worker libero). */
+	UPROPERTY() int32 LavoriInCoda = 0;
+	/** La velocita' della camera stimata, m/s (in orizzontale). */
+	UPROPERTY() float VelocitaMs = 0.0f;
 	UPROPERTY() int32 Edifici = 0;
 	UPROPERTY() int32 Monumenti = 0;
 	UPROPERTY() int32 Triangoli = 0;
@@ -156,6 +168,8 @@ private:
 		int32 Triangles = 0;
 		double GroundM = 0.0;
 		double DistanceM = 0.0;
+		/** La firma del terreno per il prossimo lavoro (calcolata al giro). */
+		uint64 WantedSignature = 0;
 	};
 
 	struct FVisibleTile
@@ -179,7 +193,10 @@ private:
 	uint64 GatherGround(const GeoWorld::Tiles::FTileBounds& Bounds, GeoWorld::Cells::FGroundSurfaces* OutGround) const;
 	double CameraAboveGround(double LatDeg, double LonDeg, double HeightM) const;
 	bool LaunchCell(FCell& Cell, uint64 Signature);
-	void DrainFinished(int32 Budget);
+	/** Lancia i lavori in coda, nell'ordine, finche' ci sono worker liberi (a ogni frame). */
+	void LaunchJobs();
+	void DrainFinished(int32 MaxApplies, double BudgetSeconds);
+	void DestroyLandmarks(FCell& Cell);
 	void ApplyResult(FCell& Cell, FCellResult& Result);
 	void DestroyCell(FCell& Cell);
 	void RemoveAllCells();
@@ -222,8 +239,16 @@ private:
 	bool bHaveCamera = false;
 	FDelegateHandle RebaseHandle;
 
+	/** La velocita' della camera (per guardare avanti). */
+	GeoWorld::Cells::FCameraMotion Motion;
+	/** I lavori da lanciare, in ordine (dal giro): buchi, dettaglio, terreno; davanti prima. */
+	std::vector<GeoWorld::Cells::FCellJob> Jobs;
+
+	/** Quanti lavori insieme: meta' dei core, fra 4 e 12 (Initialize). */
 	int32 MaxJobsInFlight = 4;
-	int32 MaxAppliesPerFrame = 2;
+	/** Quante celle si consegnano al massimo in un frame, e in quanto tempo. */
+	int32 MaxAppliesPerFrame = 8;
+	double ApplyBudgetSeconds = 0.003;
 	int32 CompletedJobs = 0;
 	double TotalJobSeconds = 0.0;
 	FGeoBuildingsStats Stats;

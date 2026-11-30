@@ -233,7 +233,7 @@ Alberi e arbusti dalla copertura del suolo, la libreria dei modelli (Fase 11).
 | `geo.Vegetation.Close` | chiude il dataset di vegetazione: spariscono tutti gli alberi. |
 | `geo.Vegetation.Enable <0\|1>` | accende e spegne gli alberi (il dataset resta aperto). |
 | `geo.Vegetation.Density <0..4>` | quanti alberi rispetto alla natura (1 = come la copertura del suolo; 0,5 = la meta'). Default 1. |
-| `geo.Vegetation.Radius <m>` | fin dove ci sono alberi (default 2500). Le bande vicina e media si allargano insieme. |
+| `geo.Vegetation.Radius <m>` | fin dove ci sono alberi, in orizzontale anche in volo (default 3000; sopra quella quota niente). Le bande vicina e media si allargano insieme. |
 | `geo.Vegetation.Shadows <0\|1\|2>` | chi fa ombra: 0 nessuno, 1 gli alberi vicini (default), 2 tutti (con i modelli Nanite e le Virtual Shadow Maps). |
 | `geo.Vegetation.ReloadModels` | rilegge la libreria dei modelli (Project Settings &gt; Plugins &gt; GeoWorld - Vegetazione) e rifa' gli alberi: dopo geo.Vegetation.CreateModels o dopo aver cambiato un modello. |
 | `geo.Vegetation.FlipWinding <0\|1>` | inverte le facce degli alberi: se li vedi "dal di dentro" (la chioma sparisce dal lato verso di te). |
@@ -251,7 +251,7 @@ Le sagome di OpenStreetMap estruse, i monumenti dalla libreria (Fase 10).
 | `geo.Buildings.Open <cartella>` | apre un dataset di edifici (geoworld build-buildings): le citta' si alzano attorno alla camera. |
 | `geo.Buildings.Close` | chiude il dataset di edifici: spariscono tutti gli edifici. |
 | `geo.Buildings.Enable <0\|1>` | accende e spegne gli edifici (il dataset resta aperto). |
-| `geo.Buildings.Radius <m>` | fin dove ci sono edifici (default 6000). Le bande vicina e media si allargano insieme. |
+| `geo.Buildings.Radius <m>` | fin dove ci sono edifici, in orizzontale anche in volo (default 8000; fino a 1,5 volte tanto di quota). Le bande vicina e media si allargano insieme. |
 | `geo.Buildings.Shadows <0\|1\|2>` | chi fa ombra: 0 nessuno, 1 gli edifici vicini (default), 2 tutti. |
 | `geo.Buildings.ReloadLandmarks` | rilegge la libreria dei monumenti (Project Settings &gt; Plugins &gt; GeoWorld - Edifici) e rifa' le celle. |
 | `geo.Buildings.Debug <0\|1>` | overlay degli edifici: celle per banda (contorni colorati), edifici, triangoli, monumenti. |

@@ -131,13 +131,16 @@ per il colore e per il vento.
 
 ## 16.4 Quanti: celle, bande, il terreno disegnato
 
-Un bosco ha ~14.500 alberi per km². Entro 2,5 km dalla camera ci sono 20 km²:
-290.000 alberi. Troppi, e soprattutto inutili: a 2 km un albero è di due
+Un bosco ha ~14.500 alberi per km². Entro 3 km dalla camera ci sono 28 km²:
+400.000 alberi. Troppi, e soprattutto inutili: a 2 km un albero è di due
 pixel, e la foto sotto fa già il bosco.
 
 **Le celle.** Gli alberi si costruiscono a **celle**, le tile del livello 15
-(~610 x 430 m). Si tengono solo le celle entro 2,5 km dalla camera, contando
-anche la quota: da 3.000 m sopra il suolo nessuna.
+(~610 x 430 m). Si tengono le celle entro 3 km dalla camera **in
+orizzontale**: in volo il cerchio non si stringe (la quota conta solo per il
+dettaglio, cioè per la banda), e sopra i 3.000 m dal suolo non se ne tiene
+nessuna. Volando, il cerchio si allunga **davanti** e le celle davanti si
+fanno prima (17.7: è la stessa logica degli edifici).
 
 **Le bande.** Più una cella è lontana, meno alberi tiene:
 
@@ -145,7 +148,7 @@ anche la quota: da 3.000 m sopra il suolo nessuna.
 |---|---:|---:|---|
 | vicino | 700 m | tutti | sì |
 | medio | 1.500 m | metà | no |
-| lontano | 2.500 m | un quarto | no |
+| lontano | 3.000 m | un quarto | no |
 
 Quali restano lo decide un numero dell'albero, `Thin`, fisso come tutto il
 resto. Avvicinandosi gli alberi **si aggiungono**, e nessuno cambia posto.

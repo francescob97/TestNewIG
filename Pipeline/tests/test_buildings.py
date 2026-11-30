@@ -337,5 +337,68 @@ class Build(unittest.TestCase):
         self.assertEqual(again["buildings"], 7)
 
 
+class ParallelBlocks(unittest.TestCase):
+    """Il passo dei blocchi in piu' processi (--jobs): le stesse tile di uno alla volta. Senza GDAL: i blocchi
+    si scrivono qui, come li scriverebbe la passata sul file."""
+
+    BBOX = (7.0, 44.9, 9.0, 45.3)
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.folder)
+
+    def fake_extract(self, output):
+        import json
+        import pickle
+        work = os.path.join(output, "_work")
+        os.makedirs(os.path.join(work, "blocks"))
+        level, block_level = bldbuild.DEFAULT_LEVEL, bldbuild.BLOCK_LEVEL
+        counts = {"edifici": 0}
+        for index in range(60):
+            lon = 7.1 + 0.03 * index          # 60 edifici in fila per 1,8 gradi: piu' blocchi
+            lat = 45.0 + 0.001 * (index % 7)
+            tags = {"building": "house" if index % 3 else "apartments", "building:levels": str(1 + index % 5)}
+            item = bldclasses.classify(tags)
+            size = 0.0001
+            ring = np.array([(lon, lat), (lon + size, lat), (lon + size, lat + size), (lon, lat + size), (lon, lat)])
+            tile_x, tile_y = tiling.tile_for_lonlat(level, lon, lat)
+            shift = level - block_level
+            with open(os.path.join(work, "blocks", f"{tile_x >> shift}_{tile_y >> shift}.pkl"), "ab") as handle:
+                pickle.dump({"tile": (tile_x, tile_y), "centre": (lon, lat), "part": False, "class": item.id,
+                             "estimate": bldclasses.estimate(tags, item), "osm_id": bldformat.pack_osm_id(
+                                 bldformat.OSM_WAY, 1000 + index), "wikidata": 0, "rings": [ring]}, handle)
+            counts["edifici"] += 1
+        with open(os.path.join(work, f"extract_{level}.done"), "w", encoding="utf-8") as handle:
+            json.dump(counts, handle)
+        return len(os.listdir(os.path.join(work, "blocks")))
+
+    def tiles(self, output):
+        found = {}
+        root = os.path.join(output, str(bldbuild.DEFAULT_LEVEL))
+        for directory, _, files in os.walk(root):
+            for name in files:
+                with open(os.path.join(directory, name), "rb") as handle:
+                    found[os.path.relpath(os.path.join(directory, name), root)] = handle.read()
+        return found
+
+    def test_same_tiles_with_more_processes(self):
+        one, many = os.path.join(self.folder, "uno"), os.path.join(self.folder, "tanti")
+        blocks = self.fake_extract(one)
+        self.fake_extract(many)
+        self.assertGreaterEqual(blocks, 3, "la prova ha bisogno di piu' blocchi")
+        lines = []
+        first = bldbuild.build(output=one, osm_paths=[], bbox=self.BBOX, jobs=1, report=lambda _: None)
+        second = bldbuild.build(output=many, osm_paths=[], bbox=self.BBOX, jobs=3, report=lines.append)
+        self.assertEqual(first["buildings"], 60)
+        self.assertEqual(second["buildings"], 60)
+        self.assertEqual(first["written"], second["written"])
+        self.assertEqual(self.tiles(one), self.tiles(many), "le stesse tile, byte per byte")
+        self.assertTrue(any("3 insieme" in line for line in lines), lines)
+        again = bldbuild.build(output=many, osm_paths=[], bbox=self.BBOX, jobs=3, report=lambda _: None)
+        self.assertEqual(again["written"], 0, "rilanciato: i blocchi fatti non si rifanno")
+
+
 if __name__ == "__main__":
     unittest.main()

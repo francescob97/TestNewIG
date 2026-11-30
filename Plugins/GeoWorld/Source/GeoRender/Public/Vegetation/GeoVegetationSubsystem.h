@@ -10,14 +10,19 @@
 //      alberi) e, attraverso MPC_GeoWeather, la neve.
 //
 //  IL LAVORO, OGNI QUARTO DI SECONDO
-//    1. le celle (livello 15, ~610 x 430 m) entro il raggio, dalla piu'
-//       vicina, e la banda di ognuna (Vegetation/VegetationCells.h);
+//    1. le celle (livello 15, ~610 x 430 m) entro il raggio (3 km in
+//       orizzontale, anche in volo; piu' avanti nella direzione del moto),
+//       prima le vicine e quelle davanti, e la banda di ognuna
+//       (Vegetation/VegetationCells.h, Mesh/GroundCells.h);
 //    2. per ogni cella: la tile di vegetazione (chiesta allo streaming) e le
 //       tile di terreno visibili che la toccano. La loro FIRMA dice se la
 //       cella e' da rifare: il terreno sotto si e' affinato;
 //    3. sui worker: chi cresce dove e le istanze (BuildCellInstances);
-//    4. sul game thread, poche celle per frame: un componente di istanze
-//       (HISM) per forma, con gli alberi che la banda tiene.
+//    4. sul game thread, poche celle per frame (al massimo ~3 ms): un
+//       componente di istanze (HISM) per forma, con gli alberi che la banda
+//       tiene.
+//  I lavori si lanciano a ogni frame appena un worker si libera, prima le
+//  celle vuote poi quelle da rimettere sul terreno affinato (come gli edifici).
 //  Una cella vecchia resta a schermo finche' la nuova non e' pronta: niente
 //  buchi nel bosco mentre il terreno si affina.
 //
@@ -68,6 +73,10 @@ struct FGeoVegetationStats
 	/** Celle che aspettano: la copertura del suolo, il terreno, il worker. */
 	UPROPERTY() int32 CelleInAttesa = 0;
 	UPROPERTY() int32 CostruzioniInCorso = 0;
+	/** Lavori pronti da lanciare (aspettano un worker libero). */
+	UPROPERTY() int32 LavoriInCoda = 0;
+	/** La velocita' della camera stimata, m/s (in orizzontale). */
+	UPROPERTY() float VelocitaMs = 0.0f;
 	/** Alberi a schermo, per specie (TreePlacement.h, ESpecies). */
 	UPROPERTY() int32 Latifoglie = 0;
 	UPROPERTY() int32 Conifere = 0;
@@ -177,6 +186,8 @@ private:
 		double GroundM = 0.0;
 		/** La distanza dalla camera all'ultimo giro, m. */
 		double DistanceM = 0.0;
+		/** La firma del terreno per il prossimo lavoro (calcolata al giro). */
+		uint64 WantedSignature = 0;
 	};
 
 	/** Una tile di terreno a schermo, con il suo rettangolo. */
@@ -190,7 +201,9 @@ private:
 	/** Cosa c'e' sotto la cella: la firma delle tile visibili che la toccano, e le loro quote. */
 	uint64 GatherGround(const GeoWorld::Tiles::FTileBounds& Bounds, GeoWorld::Vegetation::FGroundSurfaces* OutGround) const;
 	bool LaunchCell(FCell& Cell, uint64 Signature);
-	void DrainFinished(int32 Budget);
+	/** Lancia i lavori in coda, nell'ordine, finche' ci sono worker liberi (a ogni frame). */
+	void LaunchJobs();
+	void DrainFinished(int32 MaxApplies, double BudgetSeconds);
 	/** Rifa' i componenti della cella con gli alberi della sua banda. */
 	void ApplyCell(FCell& Cell);
 	void DestroyComponents(FCell& Cell);
@@ -259,8 +272,18 @@ private:
 	double WindClock = 0.0;
 	FDelegateHandle RebaseHandle;
 
+	/** La velocita' della camera (per guardare avanti). */
+	GeoWorld::Cells::FCameraMotion Motion;
+	/** I lavori da lanciare, in ordine (dal giro): prima i buchi, poi il terreno; davanti prima. */
+	std::vector<GeoWorld::Cells::FCellJob> Jobs;
+
+	/** Quanti lavori insieme: meta' dei core, fra 4 e 12 (Initialize). */
 	int32 MaxJobsInFlight = 4;
-	int32 MaxAppliesPerFrame = 2;
+	/** Quante celle si consegnano al massimo in un frame, e in quanto tempo. */
+	int32 MaxAppliesPerFrame = 6;
+	double ApplyBudgetSeconds = 0.003;
+	/** I cambi di banda (componenti rifatti, senza lavoro) per giro. */
+	int32 MaxBandAppliesPerSync = 4;
 	int32 CompletedJobs = 0;
 	double TotalJobSeconds = 0.0;
 	FGeoVegetationStats Stats;

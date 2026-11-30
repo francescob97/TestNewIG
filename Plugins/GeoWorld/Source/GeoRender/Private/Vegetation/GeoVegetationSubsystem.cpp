@@ -121,6 +121,11 @@ void UGeoVegetationSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	Terrain = World->GetSubsystem<UGeoTerrainSubsystem>();
 	Streaming = World->GetSubsystem<UGeoVegetationStreamingSubsystem>();
 	Queue = MakeShared<FCellQueue, ESPMode::ThreadSafe>();
+	// 3 km in orizzontale (anche in volo), fino a 3 km di quota.
+	Bands.SetFarM(3000.0);
+	Bands.NearM = 700.0;
+	Bands.MidM = 1500.0;
+	MaxJobsInFlight = FMath::Clamp(FPlatformMisc::NumberOfCoresIncludingHyperthreads() / 2, 4, 12);
 
 	if (UGeoreferenceSubsystem* Georeference = World->GetSubsystem<UGeoreferenceSubsystem>())
 	{
@@ -269,7 +274,8 @@ void UGeoVegetationSubsystem::Tick(float DeltaTime)
 		LastSynchronise = Now;
 		Synchronise();
 	}
-	DrainFinished(MaxAppliesPerFrame);
+	DrainFinished(MaxAppliesPerFrame, ApplyBudgetSeconds);
+	LaunchJobs();
 	WriteWind(DeltaTime);
 	if (bShowDebugOverlay) { DrawDebugOverlay(); }
 }
@@ -339,22 +345,24 @@ void UGeoVegetationSubsystem::Synchronise()
 	CameraLonDeg = Here.LonRad / Core::DegToRad;
 	CameraAboveGroundM = FMath::Max(0.0, CameraAboveGround(CameraLatDeg, CameraLonDeg, Here.HeightM));
 	bHaveCamera = true;
+	Motion.Add(CameraLatDeg, CameraLonDeg, FPlatformTime::Seconds());
 
 	const FGeoVegetationDataset& Dataset = Streaming->GetDataset();
 	const uint32 DatasetLevel = static_cast<uint32>(Dataset.GetLevel());
 	const uint32 Level = FMath::Max(Vegetation::CellLevel, DatasetLevel);
 	const uint32 Shift = Level - DatasetLevel;
 
-	// 1. Le celle che servono, dalla piu' vicina, con la loro banda.
+	// 1. Le celle che servono, in ordine di precedenza (davanti prima), con la loro banda.
 	std::vector<Vegetation::FCellRef> Around;
-	Vegetation::CellsAround(CameraLatDeg, CameraLonDeg, CameraAboveGroundM, Bands.FarM + Bands.HysteresisM, Level, Around);
+	const Vegetation::FViewer Viewer = Vegetation::FViewer::At(CameraLatDeg, CameraLonDeg, CameraAboveGroundM).Moving(Motion);
+	Vegetation::CellsAround(Viewer, Bands.FarM + Bands.HysteresisM, Bands.MaxAboveGroundM(), Level, Around);
 	TSet<uint64> Seen;
 	Seen.Reserve(static_cast<int32>(Around.size()));
 	for (const Vegetation::FCellRef& Ref : Around)
 	{
 		const uint64 Packed = Ref.Key.Pack();
 		FCell* Existing = Cells.Find(Packed);
-		const int32 Band = Vegetation::BandFor(Ref.DistanceM, Bands, Existing ? Existing->WantedBand : -1);
+		const int32 Band = Vegetation::BandForCell(Ref, Bands, Existing ? Existing->WantedBand : -1);
 		if (Band == Vegetation::BandOutside && !Existing) { continue; }
 		Seen.Add(Packed);
 		if (!Existing)
@@ -386,6 +394,7 @@ void UGeoVegetationSubsystem::Synchronise()
 	// 3. Per ogni cella, dalla piu' vicina: la copertura del suolo, il
 	//    terreno sotto, e se e' da rifare.
 	int32 BandApplies = 0;
+	Jobs.clear();
 	for (const Vegetation::FCellRef& Ref : Around)
 	{
 		const uint64 Packed = Ref.Key.Pack();
@@ -393,7 +402,7 @@ void UGeoVegetationSubsystem::Synchronise()
 		if (!Cell) { continue; }
 
 		const FTileKey CoverKey{ DatasetLevel, Ref.Key.X >> Shift, Ref.Key.Y >> Shift };
-		const EGeoTileState CoverState = Streaming->RequestTile(CoverKey, static_cast<int32>(Ref.DistanceM));
+		const EGeoTileState CoverState = Streaming->RequestTile(CoverKey, static_cast<int32>(Ref.PriorityM));
 		if (CoverState == EGeoTileState::Assente || CoverState == EGeoTileState::Errore)
 		{
 			// Qui non cresce niente (o il file e' rotto: l'Output Log lo dice).
@@ -408,12 +417,15 @@ void UGeoVegetationSubsystem::Synchronise()
 
 		const Tiles::FTileBounds Bounds = Tiles::GetTileBounds(Ref.Key.Level, Ref.Key.X, Ref.Key.Y);
 		const uint64 Signature = GatherGround(Bounds, nullptr);
-		if (Signature != 0 && Signature != Cell->Signature && !InFlight.Contains(Packed) && InFlight.Num() < MaxJobsInFlight)
+		if (Signature != 0 && Signature != Cell->Signature && !InFlight.Contains(Packed))
 		{
-			LaunchCell(*Cell, Signature);
+			// In coda: LaunchJobs li lancia a ogni frame, prima le celle vuote.
+			Cell->WantedSignature = Signature;
+			Jobs.push_back(Vegetation::FCellJob{ Packed,
+				Cell->Instances.IsValid() ? Vegetation::ECellWork::NewGround : Vegetation::ECellWork::FillHole, Ref.PriorityM });
 		}
 		// Cambio di banda: gli alberi ci sono gia', cambia quanti se ne mostrano.
-		if (Cell->Instances.IsValid() && Cell->Band != Cell->WantedBand && BandApplies < 2 * MaxAppliesPerFrame)
+		if (Cell->Instances.IsValid() && Cell->Band != Cell->WantedBand && BandApplies < MaxBandAppliesPerSync)
 		{
 			ApplyCell(*Cell);
 			++BandApplies;
@@ -440,7 +452,10 @@ void UGeoVegetationSubsystem::Synchronise()
 		Next.Arbusti += Cell.Counts[static_cast<int32>(Vegetation::ESpecies::Shrub)];
 		Next.Componenti += Cell.Components.Num();
 	}
+	Vegetation::SortJobs(Jobs);
 	Next.CostruzioniInCorso = InFlight.Num();
+	Next.LavoriInCoda = static_cast<int32>(Jobs.size());
+	Next.VelocitaMs = static_cast<float>(Motion.SpeedMps());
 	Next.MillisecondiPerCella = CompletedJobs > 0 ? static_cast<float>(TotalJobSeconds / CompletedJobs * 1000.0) : 0.0f;
 	Stats = Next;
 }
@@ -493,13 +508,29 @@ bool UGeoVegetationSubsystem::LaunchCell(FCell& Cell, uint64 Signature)
 	return true;
 }
 
-void UGeoVegetationSubsystem::DrainFinished(int32 Budget)
+void UGeoVegetationSubsystem::LaunchJobs()
+{
+	size_t Used = 0;
+	for (; Used < Jobs.size() && InFlight.Num() < MaxJobsInFlight; ++Used)
+	{
+		const Vegetation::FCellJob& Job = Jobs[Used];
+		FCell* Cell = Cells.Find(Job.Packed);
+		if (!Cell || InFlight.Contains(Job.Packed) || Cell->WantedBand == Vegetation::BandOutside) { continue; }
+		if (Cell->WantedSignature == Cell->Signature) { continue; }
+		LaunchCell(*Cell, Cell->WantedSignature);
+	}
+	Jobs.erase(Jobs.begin(), Jobs.begin() + static_cast<std::ptrdiff_t>(Used));
+}
+
+void UGeoVegetationSubsystem::DrainFinished(int32 MaxApplies, double BudgetSeconds)
 {
 	FCellResult Result;
 	while (Queue.IsValid() && Queue->Completed.Dequeue(Result)) { PendingResults.Add(MoveTemp(Result)); }
 
 	// Un risultato resta "in volo" finche' non e' consegnato: cosi' il giro
 	// delle celle non rilancia lo stesso lavoro mentre aspetta il suo turno.
+	// Si consegna finche' c'e' tempo nel frame (almeno una cella, al massimo MaxApplies).
+	const double Started = FPlatformTime::Seconds();
 	int32 Applied = 0;
 	int32 Index = 0;
 	while (Index < PendingResults.Num())
@@ -508,7 +539,8 @@ void UGeoVegetationSubsystem::DrainFinished(int32 Budget)
 		const uint64 Packed = Pending.Key.Pack();
 		FCell* Cell = Cells.Find(Packed);
 		const bool bUseful = Pending.Generation == Generation && Cell && Cell->WantedBand != Vegetation::BandOutside;
-		if (bUseful && Applied >= Budget) { ++Index; continue; }
+		const bool bOutOfTime = Applied >= MaxApplies || (Applied > 0 && FPlatformTime::Seconds() - Started > BudgetSeconds);
+		if (bUseful && bOutOfTime) { ++Index; continue; }
 		if (bUseful)
 		{
 			Cell->Instances = Pending.Instances;

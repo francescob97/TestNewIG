@@ -576,26 +576,117 @@ static void TestCells()
 
 	// --- Quali celle -------------------------------------------------------------
 	std::vector<FCellRef> Cells;
-	CellsAround(Lat, Lon, 2.0, 2500.0, CellLevel, Cells);
+	CellsAround(FViewer::At(Lat, Lon, 2.0), 2500.0, 2500.0, CellLevel, Cells);
 	const FTileKey Under = KeyAt(CellLevel, Lon, Lat);
 	bool bSorted = true, bInside = true;
 	for (size_t Index = 0; Index < Cells.size(); ++Index)
 	{
-		if (Index > 0 && Cells[Index].DistanceM < Cells[Index - 1].DistanceM) { bSorted = false; }
-		if (Cells[Index].DistanceM > 2500.0) { bInside = false; }
+		if (Index > 0 && Cells[Index].PriorityM < Cells[Index - 1].PriorityM) { bSorted = false; }
+		if (Cells[Index].CoverageM > 2500.0 || std::fabs(Cells[Index].PriorityM - Cells[Index].DistanceM) > 1e-9) { bInside = false; }
 	}
 	// Il cerchio di 2,5 km tocca ~ (pi * 2,5^2 + bordo) / 0,26 km^2 celle.
 	Check(!Cells.empty() && Cells[0].Key == Under && Cells[0].DistanceM < 3.0 && bSorted && bInside
 		&& Cells.size() > 80 && Cells.size() < 140,
-		"le celle entro 2,5 km: dalla piu' vicina (quella sotto la camera), tutte dentro il raggio",
+		"le celle entro 2,5 km: dalla piu' vicina (quella sotto la camera); da fermi la precedenza e' la distanza",
 		Fmt("%.0f celle del livello 15", static_cast<double>(Cells.size())));
 
-	std::vector<FCellRef> High, Higher;
-	CellsAround(Lat, Lon, 1500.0, 2500.0, CellLevel, High);
-	CellsAround(Lat, Lon, 3000.0, 2500.0, CellLevel, Higher);
-	Check(!High.empty() && High.size() < Cells.size() && High[0].DistanceM >= 1500.0 && Higher.empty(),
-		"da 1.500 m di quota meno celle (la quota conta nella distanza); da 3.000 m nessuna",
-		Fmt("%.0f celle a 1.500 m", static_cast<double>(High.size())));
+	std::vector<FCellRef> High, Higher, HigherAllowed;
+	CellsAround(FViewer::At(Lat, Lon, 1500.0), 2500.0, 2500.0, CellLevel, High);
+	CellsAround(FViewer::At(Lat, Lon, 3000.0), 2500.0, 2500.0, CellLevel, Higher);
+	CellsAround(FViewer::At(Lat, Lon, 3000.0), 2500.0, 5000.0, CellLevel, HigherAllowed);
+	Check(High.size() == Cells.size() && High[0].DistanceM >= 1500.0 && Higher.empty()
+		&& HigherAllowed.size() == Cells.size(),
+		"in volo il cerchio NON si stringe (in orizzontale resta 2,5 km, la quota conta solo per il dettaglio); "
+		"sopra il tetto (qui 2.500 m) niente, e il tetto si alza",
+		Fmt("%.0f celle a 1.500 m di quota", static_cast<double>(High.size())));
+
+	// Le bande in volo: il dettaglio dalla distanza vera, ma una cella coperta e' almeno lontana.
+	{
+		FBandSettings Defaults;
+		FCellRef Below, Edge, Outside;
+		for (const FCellRef& Ref : High)
+		{
+			if (Ref.Key == Under) { Below = Ref; }
+			if (Ref.CoverageM > 2300.0 && Ref.CoverageM < 2450.0 && Edge.DistanceM == 0.0) { Edge = Ref; }
+		}
+		Outside = Edge;
+		Outside.CoverageM = 2550.0;
+		Check(BandForCell(Below, Defaults, -1) == 1 && Edge.DistanceM > Defaults.FarM && BandForCell(Edge, Defaults, -1) == 2
+			&& BandForCell(Outside, Defaults, -1) == BandOutside && BandForCell(Outside, Defaults, 2) == 2,
+			"a 1.500 m di quota: sotto la camera la banda media, al bordo (2,8 km veri) ancora la lontana; "
+			"fuori dal cerchio si entra solo dentro FarM, si esce solo oltre FarM + isteresi");
+	}
+
+	// In movimento: il cerchio si allunga davanti, e davanti viene prima.
+	{
+		FViewer Flying = FViewer::At(Lat, Lon, 300.0);
+		Flying.NorthMps = 250.0;
+		std::vector<FCellRef> Moving;
+		CellsAround(Flying, 2500.0, 2500.0, CellLevel, Moving);
+		const FTileKey Ahead3 = KeyAt(CellLevel, Lon, Lat + 3000.0 / 111132.0);
+		const FTileKey Behind3 = KeyAt(CellLevel, Lon, Lat - 3000.0 / 111132.0);
+		const FTileKey Ahead2 = KeyAt(CellLevel, Lon, Lat + 2000.0 / 111132.0);
+		const FTileKey Behind2 = KeyAt(CellLevel, Lon, Lat - 2000.0 / 111132.0);
+		size_t IndexAhead2 = Moving.size(), IndexBehind2 = Moving.size();
+		bool bAhead3 = false, bBehind3 = false;
+		for (size_t Index = 0; Index < Moving.size(); ++Index)
+		{
+			if (Moving[Index].Key == Ahead3) { bAhead3 = true; }
+			if (Moving[Index].Key == Behind3) { bBehind3 = true; }
+			if (Moving[Index].Key == Ahead2) { IndexAhead2 = Index; }
+			if (Moving[Index].Key == Behind2) { IndexBehind2 = Index; }
+		}
+		// Piu' veloce: l'anticipo si ferma a meta' del raggio (1.250 m), non 600 m/s x 4 s.
+		Flying.NorthMps = 600.0;
+		std::vector<FCellRef> Fast;
+		CellsAround(Flying, 2500.0, 2500.0, CellLevel, Fast);
+		const FTileKey Ahead4 = KeyAt(CellLevel, Lon, Lat + 4200.0 / 111132.0);
+		const FTileKey Ahead35 = KeyAt(CellLevel, Lon, Lat + 3400.0 / 111132.0);
+		bool bAhead4 = false, bAhead35 = false;
+		for (const FCellRef& Ref : Fast)
+		{
+			if (Ref.Key == Ahead4) { bAhead4 = true; }
+			if (Ref.Key == Ahead35) { bAhead35 = true; }
+		}
+		Check(bAhead3 && !bBehind3 && Moving.size() > Cells.size() && IndexAhead2 < IndexBehind2
+			&& IndexBehind2 < Moving.size() && bAhead35 && !bAhead4,
+			"a 250 m/s verso nord: le celle 3 km davanti ci sono gia' (il cerchio si allunga di 1 km), quelle 3 km "
+			"dietro no; a 2 km, quella davanti si fa prima di quella dietro; a 600 m/s l'anticipo si ferma a meta' raggio",
+			Fmt("%.0f celle (da fermi %.0f)", static_cast<double>(Moving.size()), static_cast<double>(Cells.size())));
+	}
+
+	// La velocita' dalle posizioni: smussata, e azzerata da un salto o da una pausa.
+	{
+		FCameraMotion Motion;
+		double LastLat = Lat;
+		for (int Step = 0; Step <= 40; ++Step)
+		{
+			LastLat = Lat + Step * 200.0 * 0.25 / 111132.0;
+			Motion.Add(LastLat, Lon, Step * 0.25);
+		}
+		const bool bTracks = std::fabs(Motion.NorthMps - 200.0) < 4.0 && std::fabs(Motion.EastMps) < 0.5;
+		FCameraMotion Jump = Motion;
+		Jump.Add(LastLat + 0.5, Lon, 40 * 0.25 + 0.25);         // 55 km in un quarto di secondo
+		FCameraMotion Pause = Motion;
+		Pause.Add(LastLat, Lon, 40 * 0.25 + 5.0);               // il gioco fermo 5 s
+		FCameraMotion Gust = Motion;                            // un quarto di secondo a 120 m/s
+		Gust.Add(LastLat + 120.0 * 0.25 / 111132.0, Lon, 40 * 0.25 + 0.25);
+		Check(bTracks && Jump.SpeedMps() == 0.0 && Pause.SpeedMps() == 0.0 && Gust.NorthMps > 150.0
+			&& Gust.NorthMps < 195.0,
+			"la velocita' stimata: 200 m/s verso nord dopo 10 s; un salto di 55 km (un teletrasporto) o una pausa "
+			"la azzerano; un quarto di secondo storto la sposta poco",
+			Fmt("%.1f m/s nord", Motion.NorthMps));
+	}
+
+	// L'ordine dei lavori: prima i buchi, poi il dettaglio, poi il terreno affinato.
+	{
+		std::vector<FCellJob> Jobs = {
+			{ 1, ECellWork::NewGround, 10.0 }, { 2, ECellWork::FillHole, 5000.0 }, { 3, ECellWork::NewBand, 20.0 },
+			{ 4, ECellWork::FillHole, 100.0 } };
+		SortJobs(Jobs);
+		Check(Jobs[0].Packed == 4 && Jobs[1].Packed == 2 && Jobs[2].Packed == 3 && Jobs[3].Packed == 1,
+			"i lavori: una cella vuota (anche lontana) prima di rifare una cella che c'e' gia'; fra pari, la piu' vicina");
+	}
 
 	// --- Le bande, e l'isteresi --------------------------------------------------
 	FBandSettings Bands;

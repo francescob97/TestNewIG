@@ -10,9 +10,10 @@
 //  Qui c'e' tutto quello che non ha bisogno di Unreal, provato in
 //  geovegetation_main.cpp (sezione 7):
 //
-//   - QUALI CELLE: quelle che hanno un punto entro il raggio, dalla piu'
-//     vicina (CellsAround). Contando anche l'altezza sopra il suolo: da 5 km
-//     di quota non se ne costruisce nessuna.
+//   - QUALI CELLE: quelle che hanno un punto entro il raggio in orizzontale
+//     (e quelle verso cui si va), prima le piu' vicine e quelle davanti
+//     (CellsAround, Mesh/GroundCells.h). Sopra una quota (il raggio, di
+//     default) nessuna; sotto, il cerchio resta largo.
 //   - LE BANDE: vicino (tutti gli alberi, con l'ombra), medio (la meta'),
 //     lontano (un quarto). Per cambiare banda si deve superare il confine di
 //     qualche decina di metri (l'ISTERESI): senza, una cella proprio sul
@@ -54,6 +55,13 @@ namespace GeoWorld::Vegetation
 	using Cells::BandFor;
 	using Cells::FCellRef;
 	using Cells::CellsAround;
+	using Cells::BandForCell;
+	using Cells::FViewer;
+	using Cells::FCameraMotion;
+	using Cells::FLookAhead;
+	using Cells::ECellWork;
+	using Cells::FCellJob;
+	using Cells::SortJobs;
 	using Cells::SurfaceSignature;
 	using Cells::BoundsOverlap;
 	using Cells::FGroundSurfaces;

@@ -192,6 +192,12 @@ class StageArguments(unittest.TestCase):
             self.assertIn(flag, argv)
         self.assertEqual(argv[argv.index("--level") + 1], "14")
 
+    def test_buildings_use_all_the_processors(self):
+        options = options_for(self.folder)
+        dbbuild.stage_buildings(options, lambda _: None)
+        argv = self.calls[-1]
+        self.assertEqual(argv[argv.index("--jobs") + 1], str(options.jobs), "i blocchi in parallelo")
+
     def test_imagery_input(self):
         options = options_for(self.folder)
         dbbuild.stage_imagery(options, lambda _: None)

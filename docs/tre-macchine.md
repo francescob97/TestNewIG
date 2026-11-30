@@ -70,6 +70,26 @@ Le volte dopo: scarica su A, `trasferisci` su A (porta solo il nuovo),
 `trasferisci` su B dalla chiavetta (idem), `costruisci-database` su B (rifà solo
 gli strati toccati).
 
+### Sfruttare la macchina potente
+
+`costruisci-database.bat` usa già **tutti i core** (`--jobs`, di serie tutti)
+e fa **tre stadi insieme** (`--parallel 3`). Su una macchina con tanti core e
+tanta RAM:
+
+```bat
+costruisci-database.bat italia --parallel 5
+```
+
+Cinque è il massimo che serve: dopo il terreno possono girare insieme
+ortofoto, strade, acqua, vegetazione ed edifici; i materiali aspettano tutti.
+I core si dividono fra gli stadi che partono insieme. Terreno, strade, acqua,
+materiali ed **edifici** lavorano a blocchi in più processi (per gli edifici:
+la lettura del file OSM è una passata sola, poi i blocchi da ~20 km vanno in
+parallelo); le ortofoto e la vegetazione sono un processo ciascuno, ed è per
+questo che conviene farle girare accanto agli altri. Se la RAM non basta (lo
+si vede dal disco che lavora senza sosta, o da uno stadio che muore senza
+errore): `--parallel 2`.
+
 ### Perché l'ambiente Python funziona senza internet
 
 `geoworld.bat` per prima cosa guarda se l'ambiente c'è ed è quello di
